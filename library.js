@@ -65,9 +65,9 @@ function startSong(song,base){
  $('mapStatus').textContent='正在加载谱面…';
  $('contourEmpty').textContent='曲目旋律时间轴';
  status('正在加载伴奏和导唱…');
- audios[0].src=versionedUrl(base+'accompaniment.m4a',song);
- audios[1].src=versionedUrl(base+'vocals.m4a',song);
- // 音轨此刻不发起请求：先让谱面与时间轴把带宽用完，再由 warmTracks() 缓冲音频。
+ audios[0].dataset.pendingSrc=versionedUrl(base+'accompaniment.m4a',song);
+ audios[1].dataset.pendingSrc=versionedUrl(base+'vocals.m4a',song);
+ // 音轨此刻不设 src、不发请求：先让谱面与时间轴把带宽用完，再由 warmTracks() 装载音频。
  bufferProgress.start();
  bufferProgress.start();
  dialog.close();

@@ -81,7 +81,7 @@ audios.forEach(a=>{a.preload='metadata';a.preservesPitch=true;a.onloadedmetadata
 // 谱面优先：曲目切换时只取元数据，等谱面解码完成或用户点播放时才真正缓冲音轨，
 // 避免两条 6MB 音轨同时抢带宽把谱面和歌词挤到后面（手机与低带宽下差别最大）。
 let warmedFor='';
-function warmTracks(){const key=audios.map(a=>a.currentSrc||a.getAttribute('src')||'').join('|');if(warmedFor===key)return;warmedFor=key;audios.forEach(a=>{if(!(a.currentSrc||a.getAttribute('src')))return;a.preload='auto';a.load()});bufferProgress.start();}
+function warmTracks(){audios.forEach(a=>{const pending=a.dataset.pendingSrc;if(pending){a.src=pending;delete a.dataset.pendingSrc}});const key=audios.map(a=>a.currentSrc||a.getAttribute('src')||'').join('|');if(!key||warmedFor===key)return;warmedFor=key;audios.forEach(a=>{if(!(a.currentSrc||a.getAttribute('src')))return;a.preload='auto';a.load()});bufferProgress.start();}
 $('play').onclick=async()=>{if(seekController.busy){seekController.cancel();pause();return}if(playing){pause();return}try{warmTracks();await init();await ctx.resume();seekResume=true;await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status('双轨试听中 · 音频内容与同步尚未验收')}catch(e){pause();status('无法播放：'+e.message)}};
 async function seek(t){
  const epoch=++seekEpoch;
