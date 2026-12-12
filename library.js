@@ -114,16 +114,19 @@ async function loadSong(song){
  startSong(song,base);
  const firstPage=song.firstScorePage;
  const previewImage=firstPage?scoreImage(base,firstPage,song,0):null;
+ const warm=()=>{if(version===songLoadVersion)warmTracks()};
  if(previewImage){
   const preview=document.createElement('div');
   preview.className='page';
   preview.append(previewImage);
   $('scores').append(preview);
-  const warm=()=>{if(version===songLoadVersion)warmTracks()};
   previewImage.addEventListener('error',warm,{once:true});
   (previewImage.decode?previewImage.decode():Promise.resolve()).catch(()=>{}).then(warm);
-  setTimeout(warm,15000);
- }else setTimeout(()=>{if(version===songLoadVersion)warmTracks()},0);
+ }
+ // 曲库曲目的谱页由时间轴渲染后才插入：等第一张谱页真正 load 完再缓冲音频，
+ // 15 秒兜底保证谱面异常或缺失时仍能播放。
+ $('scores').addEventListener('load',warm,{capture:true,once:true});
+ setTimeout(warm,15000);
  const mapUrl=base+'score-map.json'+(song.scoreRevision?'?v='+song.scoreRevision:'');
  const mapRequest=fetch(mapUrl,{cache:song.scoreRevision?'default':'no-cache'})
   .then(response=>response.ok?response.json():null).catch(()=>null);
