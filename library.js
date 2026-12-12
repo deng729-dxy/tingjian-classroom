@@ -118,7 +118,10 @@ async function loadSong(song){
   preview.className='page';
   preview.append(previewImage);
   $('scores').append(preview);
- }
+  const warm=()=>{if(version===songLoadVersion)warmTracks()};
+  (previewImage.decode?previewImage.decode():Promise.resolve()).catch(()=>{}).then(warm);
+  setTimeout(warm,3000);
+ }else setTimeout(()=>{if(version===songLoadVersion)warmTracks()},0);
  const mapUrl=base+'score-map.json'+(song.scoreRevision?'?v='+song.scoreRevision:'');
  const mapRequest=fetch(mapUrl,{cache:song.scoreRevision?'default':'no-cache'})
   .then(response=>response.ok?response.json():null).catch(()=>null);
