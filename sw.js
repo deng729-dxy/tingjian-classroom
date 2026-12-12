@@ -112,6 +112,9 @@ function offlineAnswer(req) {
 // 音频：整首已缓存时按 Range 回 206 切片，浏览器才会认为“可拖动”。
 // 任何异常都退回网络请求，避免一次响应失败被浏览器判成“格式不支持”。
 async function audioResponse(req) {
+  // 本机教师端（127.0.0.1）曲库里的原始 m4a 索引在文件尾部，浏览器换歌时会带
+  // 非零偏移来取，缓存层无法满足，故本机一律走原路径；公开站音频已 faststart。
+  if (DEV) return fetch(req);
   try {
     const cache = await caches.open(AUDIO);
     const hit = await cache.match(req.url);
