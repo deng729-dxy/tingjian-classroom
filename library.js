@@ -67,7 +67,8 @@ function startSong(song,base){
  status('正在加载伴奏和导唱…');
  audios[0].src=versionedUrl(base+'accompaniment.m4a',song);
  audios[1].src=versionedUrl(base+'vocals.m4a',song);
- audios.forEach(audio=>audio.load());
+ // 音轨此刻不发起请求：先让谱面与时间轴把带宽用完，再由 warmTracks() 缓冲音频。
+ bufferProgress.start();
  bufferProgress.start();
  dialog.close();
 }
