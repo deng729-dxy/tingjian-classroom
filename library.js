@@ -120,8 +120,9 @@ async function loadSong(song){
   preview.append(previewImage);
   $('scores').append(preview);
   const warm=()=>{if(version===songLoadVersion)warmTracks()};
+  previewImage.addEventListener('error',warm,{once:true});
   (previewImage.decode?previewImage.decode():Promise.resolve()).catch(()=>{}).then(warm);
-  setTimeout(warm,3000);
+  setTimeout(warm,15000);
  }else setTimeout(()=>{if(version===songLoadVersion)warmTracks()},0);
  const mapUrl=base+'score-map.json'+(song.scoreRevision?'?v='+song.scoreRevision:'');
  const mapRequest=fetch(mapUrl,{cache:song.scoreRevision?'default':'no-cache'})
