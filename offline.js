@@ -8,28 +8,28 @@
 
   const style = document.createElement('style');
   style.textContent = `
-  #tjOfflineWrap{position:fixed;left:12px;bottom:12px;z-index:9999;font:13px/1.5 system-ui,-apple-system,"PingFang SC",sans-serif}
-  #tjOfflineBtn{display:flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;border:1px solid rgba(0,0,0,.12);
-    background:rgba(255,255,255,.94);color:#333;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.12);backdrop-filter:blur(6px)}
-  #tjOfflineBtn[data-state="busy"]{cursor:progress;color:#666}
-  #tjOfflineBtn[data-state="done"]{border-color:rgba(34,139,84,.35);color:#1c7a4a}
-  #tjOfflineMsg{position:fixed;left:12px;bottom:56px;max-width:min(78vw,360px);padding:8px 11px;border-radius:10px;
-    background:rgba(30,30,30,.92);color:#fff;font:12px/1.55 system-ui,sans-serif;display:none;white-space:pre-line}
+  .tj-offline-chip{display:inline-flex;align-items:center;gap:6px;margin:8px 8px 0 0;padding:5px 11px;border-radius:999px;
+    border:1px solid rgba(0,0,0,.14);background:rgba(0,0,0,.03);color:inherit;font:12px/1.5 system-ui,-apple-system,"PingFang SC",sans-serif;
+    cursor:pointer}
+  .tj-offline-chip[data-state="busy"]{cursor:progress;opacity:.7}
+  .tj-offline-chip[data-state="done"]{border-color:rgba(34,139,84,.45);color:#1c7a4a;background:rgba(34,139,84,.08)}
+  .tj-offline-msg{margin:6px 0 0;font:12px/1.6 system-ui,sans-serif;color:#666;white-space:pre-line;display:none}
   @media (prefers-color-scheme:dark){
-    #tjOfflineBtn{background:rgba(40,40,40,.94);color:#eee;border-color:rgba(255,255,255,.16)}
+    .tj-offline-chip{border-color:rgba(255,255,255,.2);background:rgba(255,255,255,.06)}
+    .tj-offline-msg{color:#bbb}
   }`;
   document.head.appendChild(style);
 
-  const wrap = document.createElement('div');
-  wrap.id = 'tjOfflineWrap';
+  const host = document.querySelector('main header') || document.querySelector('header') || document.body;
   const btn = document.createElement('button');
   btn.id = 'tjOfflineBtn';
   btn.type = 'button';
-  const msg = document.createElement('div');
+  btn.className = 'tj-offline-chip';
+  const msg = document.createElement('p');
   msg.id = 'tjOfflineMsg';
-  wrap.appendChild(btn);
-  document.body.appendChild(wrap);
-  document.body.appendChild(msg);
+  msg.className = 'tj-offline-msg';
+  host.appendChild(btn);
+  host.appendChild(msg);
 
   const say = text => { msg.textContent = text; msg.style.display = text ? 'block' : 'none'; };
   const mb = n => (n / 1048576).toFixed(1) + ' MB';
@@ -83,17 +83,17 @@
     }
     const res = await fetch(url, { cache: 'no-store' });
     if (!res.ok) return 0;
-    const buf = await res.arrayBuffer();
+    const blob = await res.blob();
     const type = res.headers.get('Content-Type') || (url.indexOf('.m4a') >= 0 ? 'audio/mp4' : 'application/octet-stream');
-    await cache.put(url, new Response(buf, {
+    await cache.put(url, new Response(blob, {
       status: 200,
       headers: {
         'Content-Type': type,
-        'Content-Length': String(buf.byteLength),
+        'Content-Length': String(blob.size),
         'Accept-Ranges': 'bytes'
       }
     }));
-    return buf.byteLength;
+    return blob.size;
   }
 
   async function cacheSong(song) {
@@ -181,10 +181,30 @@
     }
   });
 
+  // 首次访问时 Service Worker 尚未接管，页面外壳不会被自动缓存；
+  // 这里按页面真实引用把 HTML/JS/CSS 主动存一份，断网后脚本才跑得起来。
+  async function cacheShell() {
+    const cache = await caches.open(ASSET);
+    const urls = [location.href];
+    for (const s of document.querySelectorAll('script[src]')) urls.push(new URL(s.getAttribute('src'), location.href).href);
+    for (const l of document.querySelectorAll('link[rel="stylesheet"][href]')) urls.push(new URL(l.getAttribute('href'), location.href).href);
+    for (const u of urls) {
+      try {
+        const hit = await cache.match(u);
+        if (hit) continue;
+        const res = await fetch(u, { cache: 'no-store' });
+        if (!res.ok) continue;
+        await cache.put(u, res.clone());
+      } catch (e) {}
+    }
+  }
+
   async function boot() {
     try {
       const reg = await navigator.serviceWorker.register('sw.js');
-      if (reg && reg.active) refreshLabel(); else setTimeout(refreshLabel, 1500);
+      if (!(reg && reg.active)) await navigator.serviceWorker.ready;
+      await cacheShell();
+      await refreshLabel();
     } catch (e) {
       btn.textContent = '离线缓存不可用';
       btn.dataset.state = '';

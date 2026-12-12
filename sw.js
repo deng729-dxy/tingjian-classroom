@@ -93,41 +93,41 @@ function offlineAnswer(req) {
   return new Response('', { status: 504, statusText: 'Offline' });
 }
 
-// 音频：缓存整首后，按 Range 从本地切片返回（播放器只认 206）。
+// 音频：只有在“整首已缓存”时才由本层应答。
+// 同一首歌的第一条请求一律回整首（200）：浏览器有时会在换歌时直接带上非零偏移，
+// 若按 Range 回一段没有文件头的片段，媒体元素会判定“格式不支持”而彻底失败。
+// 之后的请求（拖动进度、继续缓冲）再按 Range 切片，仍然走本地，毫秒级。
+const servedOnce = new Set();
 async function audioResponse(req) {
   const cache = await caches.open(AUDIO);
   const hit = await cache.match(req.url);
-  if (hit) return sliceFromCache(hit, req);
-
-  const res = await fetch(req);
-  const range = res.headers.get('Content-Range') || '';
-  const m = /bytes (\d+)-(\d+)\/(\d+)/.exec(range);
-  const whole = res.status === 200 || (m && Number(m[1]) === 0 && Number(m[2]) === Number(m[3]) - 1);
-  if (whole) {
-    const type = res.headers.get('Content-Type') || 'audio/mp4';
-    // 边播边存：不阻塞正在播放的请求，后台把完整文件写进缓存。
-    res.clone().arrayBuffer().then(buf => {
-      const body = new Response(buf, {
-        status: 200,
-        headers: { 'Content-Type': type, 'Content-Length': String(buf.byteLength), 'Accept-Ranges': 'bytes' }
-      });
-      return cache.put(req.url, body);
-    }).catch(() => {});
+  if (!hit) return fetch(req);
+  const size = Number(hit.headers.get('Content-Length') || 0);
+  if (!size) return fetch(req);
+  if (!servedOnce.has(req.url)) {
+    servedOnce.add(req.url);
+    const blob = await hit.blob();
+    return new Response(blob, {
+      status: 200,
+      headers: {
+        'Content-Type': hit.headers.get('Content-Type') || 'audio/mp4',
+        'Content-Length': String(blob.size),
+        'Accept-Ranges': 'bytes',
+        'X-TJ-SW': 'whole'
+      }
+    });
   }
-  return res;
+  return sliceFromCache(hit, req);
 }
 
 async function sliceFromCache(cached, req) {
   const type = cached.headers.get('Content-Type') || 'audio/mp4';
   const range = req.headers.get('Range') || req.headers.get('range');
+  const blob = await cached.blob();
   if (!range) {
-    if (cached.status === 200) return cached;
-    return new Response(await cached.arrayBuffer(), {
-      status: 200, headers: { 'Content-Type': type, 'Accept-Ranges': 'bytes' }
-    });
+    return new Response(blob, { status: 200, headers: { 'Content-Type': type, 'Content-Length': String(blob.size), 'Accept-Ranges': 'bytes' } });
   }
-  const buf = await cached.arrayBuffer();
-  const total = buf.byteLength;
+  const total = blob.size;
   const m = /bytes=(\d*)-(\d*)/.exec(range) || [];
   let start = m[1] ? Number(m[1]) : 0;
   let end = m[2] ? Number(m[2]) : total - 1;
@@ -135,15 +135,16 @@ async function sliceFromCache(cached, req) {
     return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + total } });
   }
   if (!Number.isFinite(end) || end > total - 1) end = total - 1;
-  const chunk = buf.slice(start, end + 1);
+  const chunk = blob.slice(start, end + 1, type);
   return new Response(chunk, {
     status: 206,
     statusText: 'Partial Content',
     headers: {
       'Content-Type': type,
       'Content-Range': 'bytes ' + start + '-' + end + '/' + total,
-      'Content-Length': String(chunk.byteLength),
-      'Accept-Ranges': 'bytes'
+      'Content-Length': String(chunk.size),
+      'Accept-Ranges': 'bytes',
+      'X-TJ-SW': 'slice'
     }
   });
 }
@@ -157,6 +158,8 @@ self.addEventListener('fetch', event => {
   const path = url.pathname;
 
   if (req.mode === 'navigate') { event.respondWith(networkFirst(ASSET, req)); return; }
+  // 本机教师端用接口取列表：读接口也要能离线回放缓存，否则断网时曲目列表空白。
+  if (path === '/api/songs' || path === '/api/library-state') { event.respondWith(staleWhileRevalidate(ASSET, req)); return; }
   if (isAudio(path)) { event.respondWith(audioResponse(req)); return; }
   if (isBinary(path)) { event.respondWith(cacheFirst(ASSET, req)); return; }
   if (isJson(path)) { event.respondWith(staleWhileRevalidate(ASSET, req)); return; }
