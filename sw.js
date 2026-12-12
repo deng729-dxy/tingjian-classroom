@@ -93,31 +93,19 @@ function offlineAnswer(req) {
   return new Response('', { status: 504, statusText: 'Offline' });
 }
 
-// 音频：只有在“整首已缓存”时才由本层应答。
-// 同一首歌的第一条请求一律回整首（200）：浏览器有时会在换歌时直接带上非零偏移，
-// 若按 Range 回一段没有文件头的片段，媒体元素会判定“格式不支持”而彻底失败。
-// 之后的请求（拖动进度、继续缓冲）再按 Range 切片，仍然走本地，毫秒级。
-const servedOnce = new Set();
+// 音频：整首已缓存时按 Range 回 206 切片，浏览器才会认为“可拖动”。
+// 任何异常都退回网络请求，避免一次响应失败被浏览器判成“格式不支持”。
 async function audioResponse(req) {
-  const cache = await caches.open(AUDIO);
-  const hit = await cache.match(req.url);
-  if (!hit) return fetch(req);
-  const size = Number(hit.headers.get('Content-Length') || 0);
-  if (!size) return fetch(req);
-  if (!servedOnce.has(req.url)) {
-    servedOnce.add(req.url);
-    const blob = await hit.blob();
-    return new Response(blob, {
-      status: 200,
-      headers: {
-        'Content-Type': hit.headers.get('Content-Type') || 'audio/mp4',
-        'Content-Length': String(blob.size),
-        'Accept-Ranges': 'bytes',
-        'X-TJ-SW': 'whole'
-      }
-    });
+  try {
+    const cache = await caches.open(AUDIO);
+    const hit = await cache.match(req.url);
+    if (!hit) return fetch(req);
+    const size = Number(hit.headers.get('Content-Length') || 0);
+    if (!size) return fetch(req);
+    return await sliceFromCache(hit, req);
+  } catch (error) {
+    return fetch(req);
   }
-  return sliceFromCache(hit, req);
 }
 
 async function sliceFromCache(cached, req) {
