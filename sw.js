@@ -1,7 +1,7 @@
 // 听见课堂 · 离线缓存层
 // 目的：把谱面、节奏数据、歌词与双轨音频缓存在本机（手机/教室电脑），
 // 换歌回来、断网、Pages 缓存过期时都不再重新下载。
-const VERSION = 'v1';
+const VERSION = 'v2';
 const AUDIO = 'tj-audio-' + VERSION;
 const ASSET = 'tj-asset-' + VERSION;
 const DEV = ['127.0.0.1', 'localhost', '::1'].includes(self.location.hostname);
