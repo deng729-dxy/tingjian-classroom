@@ -69,6 +69,22 @@ async function staleWhileRevalidate(name, req) {
   return (await update) || offlineAnswer(req);
 }
 
+// 线上会每 15 秒轮询 library-state.json?v=时间戳，查询串每次都变；
+// 若按完整 URL 存缓存，一节课下来会堆出上千条。这里按“路径”归一化存，
+// 只保留最新一份，既保证秒开也不撑爆配额。
+async function swrJson(req) {
+  const url = new URL(req.url);
+  const key = url.origin + url.pathname;
+  const cache = await caches.open(ASSET);
+  const hit = await cache.match(key);
+  const update = fetch(req).then(res => {
+    if (res && res.ok) cache.put(key, res.clone()).catch(() => {});
+    return res;
+  }).catch(() => null);
+  if (hit) return hit;
+  return (await update) || offlineAnswer(req);
+}
+
 async function networkFirst(name, req) {
   const cache = await caches.open(name);
   try {
@@ -147,9 +163,9 @@ self.addEventListener('fetch', event => {
 
   if (req.mode === 'navigate') { event.respondWith(networkFirst(ASSET, req)); return; }
   // 本机教师端用接口取列表：读接口也要能离线回放缓存，否则断网时曲目列表空白。
-  if (path === '/api/songs' || path === '/api/library-state') { event.respondWith(staleWhileRevalidate(ASSET, req)); return; }
+  if (path === '/api/songs' || path === '/api/library-state') { event.respondWith(swrJson(req)); return; }
   if (isAudio(path)) { event.respondWith(audioResponse(req)); return; }
   if (isBinary(path)) { event.respondWith(cacheFirst(ASSET, req)); return; }
-  if (isJson(path)) { event.respondWith(staleWhileRevalidate(ASSET, req)); return; }
+  if (isJson(path)) { event.respondWith(swrJson(req)); return; }
   if (isCode(path)) { event.respondWith(DEV ? networkFirst(ASSET, req) : staleWhileRevalidate(ASSET, req)); return; }
 });

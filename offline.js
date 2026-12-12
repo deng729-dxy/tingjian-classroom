@@ -25,6 +25,7 @@
   btn.id = 'tjOfflineBtn';
   btn.type = 'button';
   btn.className = 'tj-offline-chip';
+  btn.textContent = '离线缓存';
   const msg = document.createElement('p');
   msg.id = 'tjOfflineMsg';
   msg.className = 'tj-offline-msg';
@@ -188,23 +189,22 @@
     const urls = [location.href];
     for (const s of document.querySelectorAll('script[src]')) urls.push(new URL(s.getAttribute('src'), location.href).href);
     for (const l of document.querySelectorAll('link[rel="stylesheet"][href]')) urls.push(new URL(l.getAttribute('href'), location.href).href);
-    for (const u of urls) {
+    await Promise.all(urls.map(async u => {
       try {
-        const hit = await cache.match(u);
-        if (hit) continue;
+        if (await cache.match(u)) return;
         const res = await fetch(u, { cache: 'no-store' });
-        if (!res.ok) continue;
+        if (!res.ok) return;
         await cache.put(u, res.clone());
       } catch (e) {}
-    }
+    }));
   }
 
   async function boot() {
     try {
       const reg = await navigator.serviceWorker.register('sw.js');
       if (!(reg && reg.active)) await navigator.serviceWorker.ready;
-      await cacheShell();
       await refreshLabel();
+      await cacheShell();
     } catch (e) {
       btn.textContent = '离线缓存不可用';
       btn.dataset.state = '';
