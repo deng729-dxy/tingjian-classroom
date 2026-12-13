@@ -1,10 +1,13 @@
 // 听见课堂 · 离线缓存层
 // 目的：把谱面、节奏数据、歌词与双轨音频缓存在本机（手机/教室电脑），
 // 换歌回来、断网、Pages 缓存过期时都不再重新下载。
-const VERSION = 'v2';
+const VERSION = 'v3';
 const AUDIO = 'tj-audio-' + VERSION;
 const ASSET = 'tj-asset-' + VERSION;
-const DEV = ['127.0.0.1', 'localhost', '::1'].includes(self.location.hostname);
+const DEV = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(self.location.hostname);
+// 公开站音频走 jsDelivr：国内实测 200~300KB/s，GitHub Pages 只有 10~60KB/s。
+// 这些 CDN 上的音频同样要能被缓存，否则断网和换歌会退回慢线路。
+const CDN_HOSTS = ['cdn.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'testingcf.jsdelivr.net'];
 
 self.addEventListener('install', () => self.skipWaiting());
 
@@ -18,6 +21,11 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('message', event => {
   const data = event.data || {};
+  // 页面侧不要自己写死缓存名：v1→v2 时两边不同步，导致“缓存了却永远命中不了”，
+  // 表现为点播后一直转圈、音频永远走网络。
+  if (data.type === 'tj-names') {
+    if (event.source) event.source.postMessage({ type: 'tj-names', version: VERSION, audio: AUDIO, asset: ASSET });
+  }
   if (data.type === 'tj-clear') {
     event.waitUntil((async () => {
       await caches.delete(AUDIO);
@@ -111,17 +119,23 @@ function offlineAnswer(req) {
 
 // 音频：整首已缓存时按 Range 回 206 切片，浏览器才会认为“可拖动”。
 // 任何异常都退回网络请求，避免一次响应失败被浏览器判成“格式不支持”。
-async function audioResponse(req) {
+async function audioResponse(req, fromCdn) {
   // 本机教师端（127.0.0.1）曲库里的原始 m4a 索引在文件尾部，浏览器换歌时会带
   // 非零偏移来取，缓存层无法满足，故本机一律走原路径；公开站音频已 faststart。
-  if (DEV) return fetch(req);
+  if (DEV && !fromCdn) return fetch(req);
   try {
     const cache = await caches.open(AUDIO);
     const hit = await cache.match(req.url);
-    if (!hit) return fetch(req);
-    const size = Number(hit.headers.get('Content-Length') || 0);
-    if (!size) return fetch(req);
-    return await sliceFromCache(hit, req);
+    if (hit) {
+      const size = Number(hit.headers.get('Content-Length') || 0);
+      if (size) return await sliceFromCache(hit, req);
+    }
+    const res = await fetch(req);
+    // 整首（没有 Range）拿到 200 时顺手存起来，第一次听就有离线副本。
+    if (fromCdn && res && res.status === 200 && !req.headers.get('range')) {
+      cache.put(req.url, res.clone()).catch(() => {});
+    }
+    return res;
   } catch (error) {
     return fetch(req);
   }
@@ -161,13 +175,20 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return;
   let url;
   try { url = new URL(req.url); } catch (e) { return; }
-  if (url.origin !== self.location.origin) return;
   const path = url.pathname;
+  const sameOrigin = url.origin === self.location.origin;
+  const fromCdn = !sameOrigin && CDN_HOSTS.indexOf(url.hostname) >= 0;
+
+  if (!sameOrigin && !fromCdn) return;
+  if (fromCdn) {
+    if (isAudio(path)) event.respondWith(audioResponse(req, true));
+    return;
+  }
 
   if (req.mode === 'navigate') { event.respondWith(networkFirst(ASSET, req)); return; }
   // 本机教师端用接口取列表：读接口也要能离线回放缓存，否则断网时曲目列表空白。
   if (path === '/api/songs' || path === '/api/library-state') { event.respondWith(swrJson(req)); return; }
-  if (isAudio(path)) { event.respondWith(audioResponse(req)); return; }
+  if (isAudio(path)) { event.respondWith(audioResponse(req, false)); return; }
   if (isBinary(path)) { event.respondWith(cacheFirst(ASSET, req)); return; }
   if (isJson(path)) { event.respondWith(swrJson(req)); return; }
   if (isCode(path)) { event.respondWith(DEV ? networkFirst(ASSET, req) : staleWhileRevalidate(ASSET, req)); return; }

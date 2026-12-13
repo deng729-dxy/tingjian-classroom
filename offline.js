@@ -1,8 +1,10 @@
 // 听见课堂 · 离线缓存面板
 // 把整本曲库的谱面与双轨音频存进本机缓存，上课时直接读本地，不再等网络。
 (function () {
-  const AUDIO = 'tj-audio-v1';
-  const ASSET = 'tj-asset-v1';
+  // 缓存名以 Service Worker 为准。页面与 SW 各自写死版本号时曾经错位（页面写 v1、
+  // SW 用 v2），结果是“离线缓存跑完、播放却永远命中不了”，这里改成向 SW 询问。
+  let AUDIO = 'tj-audio-v3';
+  let ASSET = 'tj-asset-v3';
   const doneKey = 'tj-offline-done';
   if (!('serviceWorker' in navigator) || !('caches' in self)) return;
 
@@ -35,6 +37,24 @@
   const say = text => { msg.textContent = text; msg.style.display = text ? 'block' : 'none'; };
   const mb = n => (n / 1048576).toFixed(1) + ' MB';
 
+  function askNames() {
+    return new Promise(resolve => {
+      const controller = navigator.serviceWorker && navigator.serviceWorker.controller;
+      if (!controller) return resolve();
+      const onMessage = event => {
+        const data = event.data || {};
+        if (data.type !== 'tj-names') return;
+        if (data.audio) AUDIO = data.audio;
+        if (data.asset) ASSET = data.asset;
+        navigator.serviceWorker.removeEventListener('message', onMessage);
+        resolve();
+      };
+      navigator.serviceWorker.addEventListener('message', onMessage);
+      controller.postMessage({ type: 'tj-names' });
+      setTimeout(() => { navigator.serviceWorker.removeEventListener('message', onMessage); resolve(); }, 1200);
+    });
+  }
+
   async function catalog() {
     try {
       const r = await fetch('catalog.json', { cache: 'no-store' });
@@ -53,6 +73,13 @@
 
   function withRev(url, song) {
     return song.mediaRevision ? url + (url.indexOf('?') >= 0 ? '&' : '?') + 'v=' + encodeURIComponent(song.mediaRevision) : url;
+  }
+
+  // 必须和页面 <audio> 用完全相同的地址，否则缓存键对不上，等于白存。
+  function audioUrl(song, file) {
+    const path = songBase(song) + file;
+    if (typeof window.tjMediaUrl === 'function') return window.tjMediaUrl(path, song);
+    return withRev(path, song);
   }
 
   function pagesOf(song, map) {
@@ -75,16 +102,29 @@
     return out;
   }
 
+  // CDN 在并发拉取时会偶发 429/连接中断；失败一次就静默跳过，
+  // 结果是“显示缓存完成、其实少了两首”，所以这里重试三次再放弃。
+  async function fetchRetry(url, tries) {
+    const limit = tries || 3;
+    for (let i = 0; i < limit; i++) {
+      try {
+        const r = await fetch(url, { cache: 'no-store' });
+        if (r.ok) return r;
+        if (r.status !== 429 && r.status < 500) return r;
+      } catch (e) {}
+      await new Promise(resolve => setTimeout(resolve, 500 * (i + 1)));
+    }
+    return null;
+  }
+
   async function store(name, url) {
     const cache = await caches.open(name);
     const hit = await cache.match(url);
-    if (hit) {
-      const len = Number(hit.headers.get('Content-Length') || 0);
-      return len;
-    }
-    const res = await fetch(url, { cache: 'no-store' });
-    if (!res.ok) return 0;
-    const blob = await res.blob();
+    if (hit) return Number(hit.headers.get('Content-Length') || 0);
+    const res = await fetchRetry(url);
+    if (!res || !res.ok) return 0;
+    const blob = await res.blob().catch(() => null);
+    if (!blob) return 0;
     const type = res.headers.get('Content-Type') || (url.indexOf('.m4a') >= 0 ? 'audio/mp4' : 'application/octet-stream');
     await cache.put(url, new Response(blob, {
       status: 200,
@@ -97,38 +137,49 @@
     return blob.size;
   }
 
+  let bytesSoFar = 0;
+  let startedAt = 0;
+
   async function cacheSong(song) {
     const base = songBase(song);
     let bytes = 0;
-    // 节奏地图先存，谱页再存，最后音频（和在线播放一个优先级）
-    try {
-      const r = await fetch(base + 'score-map.json', { cache: 'no-store' });
-      if (r.ok) {
+    const add = n => { if (n > 0) { bytes += n; bytesSoFar += n; } };
+    // 音频最大，先发出去和谱面并行抢带宽；两条音轨按顺序取，避免一次开四条
+    // 大文件连接被 CDN 限流。谱页等节奏地图回来再按清单取。
+    const audioJobs = (async () => {
+      for (const file of ['accompaniment.m4a', 'vocals.m4a']) {
+        add(await store(AUDIO, audioUrl(song, file)).catch(() => 0));
+      }
+    })();
+    const mapJob = (async () => {
+      try {
+        const r = await fetch(base + 'score-map.json', { cache: 'no-store' });
+        if (!r.ok) return;
         const text = await r.text();
-        bytes += await store(ASSET, base + 'score-map.json');
+        add(await store(ASSET, base + 'score-map.json'));
+        add(await store(ASSET, base + 'follow-path.json'));
+        add(await store(ASSET, base + 'lyrics.json'));
         let parsed = null;
         try { parsed = JSON.parse(text); } catch (e) {}
-        bytes += await store(ASSET, base + 'follow-path.json');
-        bytes += await store(ASSET, base + 'lyrics.json');
-        for (const page of pagesOf(song, parsed)) {
-          try { bytes += await store(ASSET, base + page); } catch (e) {}
-        }
-      }
-    } catch (e) {}
-    const audio = [base + 'accompaniment.m4a', base + 'vocals.m4a'];
-    for (const file of audio) {
-      try { bytes += await store(AUDIO, withRev(file, song)); } catch (e) {}
-    }
+        const pages = pagesOf(song, parsed);
+        await Promise.all(pages.map(page => store(ASSET, base + page).then(add).catch(() => {})));
+      } catch (e) {}
+    })();
+    await Promise.all([mapJob, audioJobs]);
     return bytes;
   }
 
-  async function refreshLabel() {
-    let cached = 0;
+  async function countCached() {
     try {
       const cache = await caches.open(AUDIO);
       const keys = await cache.keys();
-      cached = keys.filter(k => /accompaniment\.m4a/.test(k.url)).length;
-    } catch (e) {}
+      return keys.filter(k => /accompaniment\.m4a/.test(k.url)).length;
+    } catch (e) { return 0; }
+  }
+
+  async function refreshLabel() {
+    await askNames();
+    const cached = await countCached();
     const songs = await catalog();
     const total = songs.length || 0;
     if (!total) { btn.textContent = '离线缓存'; return; }
@@ -147,23 +198,42 @@
     running = true;
     btn.dataset.state = 'busy';
     try {
+      await askNames();
       if (navigator.storage && navigator.storage.persist) {
         try { await navigator.storage.persist(); } catch (e) {}
       }
       const songs = await catalog();
       if (!songs.length) { say('没有读到曲目列表，请先联网打开一次。'); return; }
-      let total = 0, index = 0;
-      for (const song of songs) {
-        index++;
-        const name = song.title || song.displayLabel || song.id;
-        say('缓存 ' + index + '/' + songs.length + ' · ' + name + '\n已存 ' + mb(total));
-        btn.textContent = '缓存中 ' + index + '/' + songs.length;
-        const got = await cacheSong(song);
-        total += got;
-      }
+      bytesSoFar = 0;
+      startedAt = Date.now();
+      let done = 0;
+      const report = () => {
+        const seconds = Math.max(1, (Date.now() - startedAt) / 1000);
+        const speed = bytesSoFar / seconds / 1024;
+        say('已缓存 ' + done + '/' + songs.length + ' 首 · ' + mb(bytesSoFar) +
+            '\n平均 ' + speed.toFixed(0) + ' KB/s，可以边上课边存');
+        btn.textContent = '缓存中 ' + done + '/' + songs.length;
+      };
+      const timer = setInterval(report, 800);
+      // 两首并行：CDN 单连接通常跑不满带宽，开两条能快一倍左右。
+      const queue = songs.slice();
+      const worker = async () => {
+        while (queue.length) {
+          const song = queue.shift();
+          try { await cacheSong(song); } catch (e) {}
+          done++;
+          report();
+        }
+      };
+      await Promise.all([worker(), worker()]);
+      clearInterval(timer);
       localStorage.setItem(doneKey, String(Date.now()));
-      say('已缓存 ' + songs.length + ' 首，共 ' + mb(total) + '\n以后上课点歌直接读本机，换歌回来也不用再下载。');
-      setTimeout(() => say(''), 6000);
+      const seconds = Math.max(1, (Date.now() - startedAt) / 1000);
+      const cached = await countCached();
+      const missing = Math.max(0, songs.length - cached);
+      say('已缓存 ' + cached + '/' + songs.length + ' 首，共 ' + mb(bytesSoFar) + '（' + (bytesSoFar / seconds / 1024).toFixed(0) + ' KB/s）' +
+          (missing ? '\n还有 ' + missing + ' 首没取全，再点一次会只补这几首。' : '\n以后上课点歌直接读本机，换歌回来也不用再下载。'));
+      setTimeout(() => say(''), 8000);
     } catch (e) {
       say('缓存中断：' + (e && e.message ? e.message : '未知错误') + '\n已缓存的部分仍然可用，再点一次可续传。');
     } finally {
@@ -185,6 +255,7 @@
   // 首次访问时 Service Worker 尚未接管，页面外壳不会被自动缓存；
   // 这里按页面真实引用把 HTML/JS/CSS 主动存一份，断网后脚本才跑得起来。
   async function cacheShell() {
+    await askNames();
     const cache = await caches.open(ASSET);
     const urls = [location.href];
     for (const s of document.querySelectorAll('script[src]')) urls.push(new URL(s.getAttribute('src'), location.href).href);
@@ -203,6 +274,7 @@
     try {
       const reg = await navigator.serviceWorker.register('sw.js');
       if (!(reg && reg.active)) await navigator.serviceWorker.ready;
+      await askNames();
       await refreshLabel();
       await cacheShell();
     } catch (e) {

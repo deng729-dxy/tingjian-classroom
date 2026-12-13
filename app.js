@@ -77,7 +77,7 @@ async function init(){if(ctx)return;ctx=new (window.AudioContext||window.webkitA
 function volume(){['bg','vg'].forEach((id,i)=>{const v=Number($(id).value)/100;$(id+'Value').value=Math.round(v*100)+'%';if(gains)gains[i].gain.setTargetAtTime(v,ctx.currentTime,.015)})}
 ['bg','vg'].forEach(id=>$(id).oninput=volume);
 ['backFile','voiceFile'].forEach((id,i)=>$(id).onchange=()=>{pause();const f=$(id).files[0];if(!f)return;if(urls[i])URL.revokeObjectURL(urls[i]);urls[i]=URL.createObjectURL(f);audios[i].src=urls[i];$('play').disabled=true;audios[i].load();bufferProgress.start();status('正在加载 '+f.name)});
-audios.forEach(a=>{a.preload='metadata';a.preservesPitch=true;a.onloadedmetadata=()=>{if(audios.every(x=>Number.isFinite(x.duration)&&x.duration>0)){duration=Math.min(...audios.map(x=>x.duration));$('seek').max=duration;$('seek').disabled=false;$('play').disabled=false;status('双轨已加载；起点和逐音同步尚需人工核验。'+(Math.abs(audios[0].duration-audios[1].duration)>.2?' 两轨时长不一致，播放以较短音轨为准。':''))}};a.onerror=()=>{pause();$('play').disabled=true;status('音频读取失败，请检查文件格式。')};a.onended=pause;});
+audios.forEach(a=>{a.preload='metadata';a.preservesPitch=true;a.onloadedmetadata=()=>{if(audios.every(x=>Number.isFinite(x.duration)&&x.duration>0)){duration=Math.min(...audios.map(x=>x.duration));$('seek').max=duration;$('seek').disabled=false;$('play').disabled=false;status('双轨已加载；起点和逐音同步尚需人工核验。'+(Math.abs(audios[0].duration-audios[1].duration)>.2?' 两轨时长不一致，播放以较短音轨为准。':''))}};a.onerror=()=>{if(switchToOrigin(a))return;pause();$('play').disabled=true;status('音频读取失败：'+(a.error&&a.error.code?a.error.code:'未知'))};a.onended=pause;});
 // 谱面优先：曲目切换时只取元数据，等谱面解码完成或用户点播放时才真正缓冲音轨，
 // 避免两条 6MB 音轨同时抢带宽把谱面和歌词挤到后面（手机与低带宽下差别最大）。
 let warmedFor='';
@@ -85,7 +85,36 @@ let warmedFor='';
 // 之前先 src 再 load() 会让浏览器连续加载两次，第一次被中止后它会从中间位置续传，
 // 换歌时容易拿到不带文件头的片段而报“格式不支持”。
 function warmTracks(){audios.forEach(a=>{const pending=a.dataset.pendingSrc;if(!pending)return;a.preload='auto';a.src=pending;delete a.dataset.pendingSrc});const key=audios.map(a=>a.currentSrc||a.getAttribute('src')||'').join('|');if(!key||warmedFor===key)return;warmedFor=key;audios.forEach(a=>{if(!(a.currentSrc||a.getAttribute('src')))return;if(a.preload!=='auto'){a.preload='auto';a.load()}});bufferProgress.start();}
-$('play').onclick=async()=>{if(seekController.busy){seekController.cancel();pause();return}if(playing){pause();return}try{warmTracks();await init();await ctx.resume();seekResume=true;await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status('双轨试听中 · 音频内容与同步尚未验收')}catch(e){pause();status('无法播放：'+e.message)}};
+// CDN（jsDelivr）在个别网络下会被拦；这首曲子的地址一旦取不到，
+// 就把这一轨换回本站 GitHub Pages 地址再加载一次，不让整首歌卡死。
+function switchToOrigin(a){
+ const origin=a.dataset.originSrc;
+ if(!origin)return false;
+ const current=a.currentSrc||a.getAttribute('src')||'';
+ if(current===origin)return false;
+ delete a.dataset.originSrc;
+ a.preload='auto';a.src=origin;
+ status('备用线路加载中…');
+ bufferProgress.start();
+ return true;
+}
+// 点播放时先等两条音轨拿到元数据：慢网下不再 10 秒就判“播放失败”，
+// 进度条会显示缓冲百分比，就绪后自动开声。
+function waitBothTracks(ms){
+ return new Promise(resolve=>{
+  let finished=false;
+  const cleanup=()=>{clearTimeout(timer);audios.forEach(a=>{a.removeEventListener('loadedmetadata',done);a.removeEventListener('error',done)})};
+  const done=()=>{if(finished)return;if(audios.every(a=>Number.isFinite(a.duration)&&a.duration>0)){finished=true;cleanup();resolve(true)}};
+  const timer=setTimeout(()=>{if(finished)return;finished=true;cleanup();resolve(false)},ms);
+  audios.forEach(a=>{a.addEventListener('loadedmetadata',done);a.addEventListener('error',done)});
+  done();
+ });
+}
+$('play').onclick=async()=>{if(seekController.busy){seekController.cancel();pause();return}if(playing){pause();return}
+ warmTracks();status('正在加载双轨音频…');
+ if(!duration&&!await waitBothTracks(25000)){pause();status('音轨还没有就绪，请保持网络后重试，或先点“离线缓存”。');return}
+ try{await init();await ctx.resume();seekResume=true;await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status('双轨试听中 · 音频内容与同步尚未验收')}
+ catch(e){if(audios.some(a=>a.dataset.originSrc)){audios.forEach(switchToOrigin);await waitBothTracks(20000);try{await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status('已切换备用线路，正在播放');return}catch(err){pause();status('无法播放：'+err.message);return}}pause();status('无法播放：'+e.message)}};
 async function seek(t){
  const epoch=++seekEpoch;
  t=Math.max(0,Math.min(duration,t));const resume=playing||seekResume;seekResume=resume;playing=false;audios.forEach(a=>a.pause());lastNote=-1;
@@ -99,7 +128,9 @@ $('seek').oninput=()=>{if(!dragging)beginScrub();previewScrub(Number($('seek').v
 $('seek').onchange=endScrub;$('seek').onpointerup=endScrub;$('seek').onpointercancel=endScrub;$('seek').onkeyup=endScrub;
 $('speed').onchange=()=>audios.forEach(a=>{a.preservesPitch=true;a.playbackRate=Number($('speed').value)});
 // A stalled stem must never leave the other stem playing alone.
-audios.forEach(a=>a.addEventListener('waiting',()=>{if(playing&&!seekController.busy){pause();status('音轨正在缓冲，已同步暂停；加载完成后请继续播放。')}}));
+let stallTimer=null;
+function watchStall(){clearTimeout(stallTimer);stallTimer=setTimeout(()=>{if(!playing||seekController.busy)return;if(audios.some(a=>a.readyState<3)){pause();status('网络较慢，双轨已暂停缓冲；就绪后点“播放”继续。')}},3000)}
+audios.forEach(a=>{a.addEventListener('waiting',()=>{if(playing&&!seekController.busy)watchStall()});a.addEventListener('playing',()=>clearTimeout(stallTimer));a.addEventListener('canplay',()=>clearTimeout(stallTimer))});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing){pause();status('页面进入后台，已暂停双轨。')}});
 function validate(data){if(data.version!==1||!Array.isArray(data.notes)||!data.notes.length)throw Error('需要 version:1 和非空 notes 数组');let prev=-1;for(const n of data.notes){if(![n.start,n.end,n.midi,n.x,n.y,n.w,n.h].every(Number.isFinite)||![1,2].includes(n.page)||n.start<prev||n.end<=n.start||n.start<0||n.midi<0||n.midi>127||n.x<0||n.y<0||n.w<=0||n.h<=0||n.x+n.w>1||n.y+n.h>1)throw Error('标注时间、音高或页面坐标无效');prev=n.start}return data.notes}
 $('mapFile').onchange=async()=>{try{const f=$('mapFile').files[0];if(!f)return;const parsed=validate(JSON.parse(await f.text()));events=parsed;document.querySelectorAll('.notes').forEach(e=>e.replaceChildren());events.forEach((n,i)=>{const b=document.createElement('button');b.className='note';b.style.cssText=`left:${n.x*100}%;top:${n.y*100}%;width:${n.w*100}%;height:${n.h*100}%`;b.setAttribute('aria-label',`跳转到 ${clock(n.start)}，音高 ${n.midi}`);b.onclick=()=>{if(!duration){status('请先加载双轨音频');return}seek(n.start)};b.dataset.index=i;document.querySelector(`[data-page="${n.page}"] .notes`).append(b)});$('mapStatus').textContent=`已载入 ${events.length} 个音符标注 · 内容待核验`;$('contourEmpty').hidden=true;draw();lastNote=-1;}catch(e){status('标注未加载：'+e.message)}};

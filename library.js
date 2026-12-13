@@ -65,10 +65,13 @@ function startSong(song,base){
  $('mapStatus').textContent='正在加载谱面…';
  $('contourEmpty').textContent='曲目旋律时间轴';
  status('正在加载伴奏和导唱…');
- audios[0].dataset.pendingSrc=versionedUrl(base+'accompaniment.m4a',song);
- audios[1].dataset.pendingSrc=versionedUrl(base+'vocals.m4a',song);
+ // 公开站音频走 jsDelivr（国内实测 200~300KB/s，GitHub Pages 只有 10~60KB/s）；
+ // 同时记下同源地址，CDN 拿不到时 app.js 会自动切回来。
+ audios[0].dataset.originSrc=versionedUrl(base+'accompaniment.m4a',song);
+ audios[1].dataset.originSrc=versionedUrl(base+'vocals.m4a',song);
+ audios[0].dataset.pendingSrc=tjMediaUrl(base+'accompaniment.m4a',song);
+ audios[1].dataset.pendingSrc=tjMediaUrl(base+'vocals.m4a',song);
  // 音轨此刻不设 src、不发请求：先让谱面与时间轴把带宽用完，再由 warmTracks() 装载音频。
- bufferProgress.start();
  bufferProgress.start();
  dialog.close();
 }
@@ -206,6 +209,18 @@ async function realignSong(id,button){
 
 
 function versionedUrl(url,song){return song.mediaRevision?url+(url.includes('?')?'&':'?')+'v='+encodeURIComponent(song.mediaRevision):url}
+// 公开站的音频改由 jsDelivr 分发：同样是 GitHub 上的文件，但国内实测 200~300KB/s，
+// 而 Pages 只有 10~60KB/s（一首 6MB 要下几分钟，播放器会因为等不到数据而报错）。
+// 本机教师端（127.0.0.1）仍然读磁盘，课堂现场不受网络影响。
+const TJ_CDN_BASE='https://cdn.jsdelivr.net/gh/deng729-dxy/tingjian-classroom@main/';
+const TJ_LOCAL_HOSTS=['127.0.0.1','localhost','::1','[::1]'];
+// ?cdn=1 可在本机强制走 CDN，用于验证备用线路是否可用。
+const TJ_FORCE_CDN=/[?&]cdn=1/.test(location.search);
+function tjMediaUrl(path,song){
+ if((!TJ_FORCE_CDN&&TJ_LOCAL_HOSTS.includes(location.hostname))||!path)return versionedUrl(path,song);
+ return versionedUrl(TJ_CDN_BASE+path.replace(/^\.?\//,''),song);
+}
+window.tjMediaUrl=tjMediaUrl;
 
 async function fetchManualForSong(song){
  if(song.id==='builtin'||song.manualFollowRevision===0)return null;
