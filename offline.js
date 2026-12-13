@@ -259,6 +259,9 @@
     const cache = await caches.open(ASSET);
     const urls = [location.href];
     for (const s of document.querySelectorAll('script[src]')) urls.push(new URL(s.getAttribute('src'), location.href).href);
+    // 公开站的脚本由页面里的装载器从 jsDelivr 取，DOM 里没有 script[src]；
+    // 用装载器留下的清单把它们也存一份，断网时页面才不是空壳。
+    if (Array.isArray(window.__TJ_ASSETS)) urls.push(...window.__TJ_ASSETS);
     for (const l of document.querySelectorAll('link[rel="stylesheet"][href]')) urls.push(new URL(l.getAttribute('href'), location.href).href);
     await Promise.all(urls.map(async u => {
       try {

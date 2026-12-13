@@ -1,9 +1,11 @@
 // 听见课堂 · 离线缓存层
 // 目的：把谱面、节奏数据、歌词与双轨音频缓存在本机（手机/教室电脑），
 // 换歌回来、断网、Pages 缓存过期时都不再重新下载。
-const VERSION = 'v3';
-const AUDIO = 'tj-audio-' + VERSION;
-const ASSET = 'tj-asset-' + VERSION;
+// 资源与音频分开版本：升级脚本缓存时不必让用户重下几十兆音频。
+const AUDIO_VERSION = 'v3';
+const ASSET_VERSION = 'v4';
+const AUDIO = 'tj-audio-' + AUDIO_VERSION;
+const ASSET = 'tj-asset-' + ASSET_VERSION;
 const DEV = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(self.location.hostname);
 // 公开站音频走 jsDelivr：国内实测 200~300KB/s，GitHub Pages 只有 10~60KB/s。
 // 这些 CDN 上的音频同样要能被缓存，否则断网和换歌会退回慢线路。
@@ -24,7 +26,7 @@ self.addEventListener('message', event => {
   // 页面侧不要自己写死缓存名：v1→v2 时两边不同步，导致“缓存了却永远命中不了”，
   // 表现为点播后一直转圈、音频永远走网络。
   if (data.type === 'tj-names') {
-    if (event.source) event.source.postMessage({ type: 'tj-names', version: VERSION, audio: AUDIO, asset: ASSET });
+    if (event.source) event.source.postMessage({ type: 'tj-names', version: AUDIO_VERSION, audio: AUDIO, asset: ASSET });
   }
   if (data.type === 'tj-clear') {
     event.waitUntil((async () => {
@@ -181,7 +183,12 @@ self.addEventListener('fetch', event => {
 
   if (!sameOrigin && !fromCdn) return;
   if (fromCdn) {
+    // 脚本/样式也走 CDN（GitHub Pages 单个文件冷缓存可达 15 秒），
+    // 所以这些响应同样要进缓存，否则断网时页面就成空白。
     if (isAudio(path)) event.respondWith(audioResponse(req, true));
+    else if (isCode(path)) event.respondWith(staleWhileRevalidate(ASSET, req));
+    else if (isJson(path)) event.respondWith(swrJson(req));
+    else if (isBinary(path)) event.respondWith(cacheFirst(ASSET, req));
     return;
   }
 
