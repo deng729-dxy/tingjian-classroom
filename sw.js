@@ -2,7 +2,7 @@
 // 目的：把谱面、节奏数据、歌词与双轨音频缓存在本机（手机/教室电脑），
 // 换歌回来、断网、Pages 缓存过期时都不再重新下载。
 // 资源与音频分开版本：升级脚本缓存时不必让用户重下几十兆音频。
-const AUDIO_VERSION = 'v3';
+const AUDIO_VERSION = 'v4';
 const ASSET_VERSION = 'v4';
 const AUDIO = 'tj-audio-' + AUDIO_VERSION;
 const ASSET = 'tj-asset-' + ASSET_VERSION;
@@ -147,15 +147,18 @@ async function sliceFromCache(cached, req) {
   const type = cached.headers.get('Content-Type') || 'audio/mp4';
   const range = req.headers.get('Range') || req.headers.get('range');
   const blob = await cached.blob();
+  // 页面给 <audio> 设了 crossOrigin="anonymous"（否则 Web Audio 会把跨域音源静音），
+  // 这些请求就是 CORS 模式，SW 合成出来的响应必须自带 ACAO，否则离线时音频被判为无效。
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges' };
   if (!range) {
-    return new Response(blob, { status: 200, headers: { 'Content-Type': type, 'Content-Length': String(blob.size), 'Accept-Ranges': 'bytes' } });
+    return new Response(blob, { status: 200, headers: { ...cors, 'Content-Type': type, 'Content-Length': String(blob.size), 'Accept-Ranges': 'bytes' } });
   }
   const total = blob.size;
   const m = /bytes=(\d*)-(\d*)/.exec(range) || [];
   let start = m[1] ? Number(m[1]) : 0;
   let end = m[2] ? Number(m[2]) : total - 1;
   if (!Number.isFinite(start) || start >= total) {
-    return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + total } });
+    return new Response(null, { status: 416, headers: { ...cors, 'Content-Range': 'bytes */' + total } });
   }
   if (!Number.isFinite(end) || end > total - 1) end = total - 1;
   const chunk = blob.slice(start, end + 1, type);
@@ -163,6 +166,7 @@ async function sliceFromCache(cached, req) {
     status: 206,
     statusText: 'Partial Content',
     headers: {
+      ...cors,
       'Content-Type': type,
       'Content-Range': 'bytes ' + start + '-' + end + '/' + total,
       'Content-Length': String(chunk.size),

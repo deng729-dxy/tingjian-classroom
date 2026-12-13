@@ -129,6 +129,10 @@
     await cache.put(url, new Response(blob, {
       status: 200,
       headers: {
+        // 页面里 <audio> 带 crossOrigin="anonymous"，按 CORS 模式取；离线命中时
+        // 若响应没有 ACAO，浏览器会当成失败，缓存了也放不出声。
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges',
         'Content-Type': type,
         'Content-Length': String(blob.size),
         'Accept-Ranges': 'bytes'

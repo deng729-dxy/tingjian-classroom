@@ -1,6 +1,10 @@
 'use strict';
 const $=id=>document.getElementById(id), audios=[new Audio(),new Audio()];
-audios.forEach((a,i)=>{a.id=i?'vocalTrack':'backingTrack';a.hidden=true;document.body.append(a)});
+// 公开站的伴奏/导唱走 jsDelivr，对页面来说是跨域。Web Audio 的 MediaElementSource
+// 遇到“跨域但没声明 CORS”的音源会直接输出全零采样（控制台报 outputs zeroes due to
+// CORS access restrictions），表现就是谱面正常、进度条在走、却一点声音都没有。
+// 必须在赋 src 之前声明 anonymous，浏览器才会带 CORS 取音频、Web Audio 才拿得到数据。
+audios.forEach((a,i)=>{a.id=i?'vocalTrack':'backingTrack';a.hidden=true;a.crossOrigin='anonymous';document.body.append(a)});
 let ctx,gains,playing=false,events=[],duration=0,lastNote=-1,urls=[];
 const bufferProgress=new AudioBufferProgress(audios,$("audioBuffer"));
 const seekController=new DualTrackSeek(audios);let dragging=false,dragResume=false,previewTime=null,seekResume=false;
@@ -74,6 +78,11 @@ const status=t=>$('status').textContent=t;
 const clock=t=>`${Math.floor(t/60).toString().padStart(2,'0')}:${Math.floor(t%60).toString().padStart(2,'0')}`;
 function pause(){seekResume=false;audios.forEach(a=>a.pause());playing=false;$('play').textContent='▶ 播放';}
 async function init(){if(ctx)return;ctx=new (window.AudioContext||window.webkitAudioContext)();gains=audios.map(a=>{const g=ctx.createGain();ctx.createMediaElementSource(a).connect(g).connect(ctx.destination);return g});volume();}
+// iOS 与微信内置浏览器只允许在用户手势里启动 AudioContext；来电、锁屏、切后台
+// 之后上下文会被打断成 suspended，不补一次 resume 就永久静音。
+function resumeAudio(){if(ctx&&ctx.state!=='running'){const p=ctx.resume();if(p&&p.catch)p.catch(()=>{})}}
+['pointerdown','touchend','keydown'].forEach(t=>document.addEventListener(t,resumeAudio,{passive:true}));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeAudio()});
 function volume(){['bg','vg'].forEach((id,i)=>{const v=Number($(id).value)/100;$(id+'Value').value=Math.round(v*100)+'%';if(gains)gains[i].gain.setTargetAtTime(v,ctx.currentTime,.015)})}
 ['bg','vg'].forEach(id=>$(id).oninput=volume);
 ['backFile','voiceFile'].forEach((id,i)=>$(id).onchange=()=>{pause();const f=$(id).files[0];if(!f)return;if(urls[i])URL.revokeObjectURL(urls[i]);urls[i]=URL.createObjectURL(f);audios[i].src=urls[i];$('play').disabled=true;audios[i].load();bufferProgress.start();status('正在加载 '+f.name)});
@@ -111,9 +120,12 @@ function waitBothTracks(ms){
  });
 }
 $('play').onclick=async()=>{if(seekController.busy){seekController.cancel();pause();return}if(playing){pause();return}
+ // 手势里先把 AudioContext 建起来：iOS 只在手势当场放行，慢网下先等元数据再建，
+ // 手势就过期了，上下文停在 suspended——谱面照常走，却没有声音。
+ try{await init();resumeAudio()}catch(e){}
  warmTracks();status('正在加载双轨音频…');
  if(!duration&&!await waitBothTracks(25000)){pause();status('音轨还没有就绪，请保持网络后重试，或先点“离线缓存”。');return}
- try{await init();await ctx.resume();seekResume=true;await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status('双轨试听中 · 音频内容与同步尚未验收')}
+ try{await init();await ctx.resume();seekResume=true;await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status(ctx.state==='running'?'双轨试听中 · 音频内容与同步尚未验收':'音频已加载；再点一次“播放”即可出声（浏览器要求手势放行音频）')}
  catch(e){if(audios.some(a=>a.dataset.originSrc)){audios.forEach(switchToOrigin);await waitBothTracks(20000);try{await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status('已切换备用线路，正在播放');return}catch(err){pause();status('无法播放：'+err.message);return}}pause();status('无法播放：'+e.message)}};
 async function seek(t){
  const epoch=++seekEpoch;
@@ -154,3 +166,6 @@ fetch('assets/pitch-candidates.json').then(r=>{if(!r.ok)throw Error('missing');r
  $('contour').innerHTML=`<polyline points="${points}" fill="none" stroke="#7b9c87" stroke-width="1.2"/>`;
  $('contourEmpty').textContent='自动识别人声音高 · 未逐音核对，可拖动定位音频';
 }).catch(()=>{});
+// 排查“有进度没声音”这类只在真机复现的问题用：?debug=1 时暴露音频上下文，
+// 可用一个 AnalyserNode 直接测实际输出采样是否为 0。正常访问不留任何全局变量。
+if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,getGains:()=>gains};
