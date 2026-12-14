@@ -9,8 +9,8 @@
 
   const style = document.createElement('style');
   style.textContent = `
-  .tj-offline-chip{display:inline-flex;align-items:center;gap:6px;padding:9px 14px;border-radius:10px;
-    border:1px solid #dce5dd;background:#ffffff;color:#14624e;font:500 13px/1.2 system-ui,-apple-system,"PingFang SC",sans-serif;
+  .tj-offline-chip{display:inline-flex;align-items:center;gap:5px;padding:7px 12px;border-radius:9px;
+    border:1px solid #dce5dd;background:#ffffff;color:#14624e;font:500 12.5px/1.2 system-ui,-apple-system,"PingFang SC",sans-serif;
     cursor:pointer;box-shadow:0 2px 6px rgba(19,56,48,.04);transition:border-color .15s,background .15s}
   .tj-offline-chip:hover{border-color:#9fc4b5;background:#f7fbf9}
   .tj-offline-chip[data-state="busy"]{cursor:progress;opacity:.75}
@@ -166,6 +166,7 @@
         add(await store(ASSET, mapUrl));
         const manualUrl = base + 'follow-path.json' + (song.manualFollowRevision ? '?v=' + encodeURIComponent(song.manualFollowRevision) : '');
         add(await store(ASSET, manualUrl));
+        add(await store(ASSET, base + 'annotations.json'));
         add(await store(ASSET, withRev(base + 'lyrics.json', song)));
         let parsed = null;
         try { parsed = JSON.parse(text); } catch (e) {}

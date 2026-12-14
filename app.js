@@ -69,12 +69,28 @@ function renderFollow(t){
  const nextPage=document.querySelector(`[data-page="${ahead.page}"]`);
  if(!nextPage)return;
  const y=nextPage.getBoundingClientRect().top+ahead.y*nextPage.clientHeight;
- if(y>innerHeight-document.querySelector('footer').offsetHeight-90||y<100)window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.32),behavior:'smooth'});
+ const zoomed=typeof window.tjIsZoomFollow==='function'&&window.tjIsZoomFollow();
+ if(zoomed){
+  window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.42),behavior:'smooth'});
+ }else if(y>innerHeight-document.querySelector('footer').offsetHeight-90||y<100){
+  window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.32),behavior:'smooth'});
+ }
 }
 $('follow').onchange=()=>{lastFollowLine='';renderFollow(audios[0].currentTime||0)};
 $('lookAhead').onchange=()=>{lastFollowLine='';renderFollow(audios[0].currentTime||0)};
 $('showBar').onchange=$('followStyle').onchange=()=>renderFollow(audios[0].currentTime||0);
-const status=t=>$('status').textContent=t;
+let statusHideTimer=null;
+const status=t=>{
+ const el=$('status');
+ if(!el)return;
+ clearTimeout(statusHideTimer);
+ if(!t){el.textContent='';el.hidden=true;return;}
+ el.textContent=t;
+ el.hidden=false;
+ if(!/加载|缓冲|失败|无法|请点击|起点/.test(t)){
+  statusHideTimer=setTimeout(()=>{el.hidden=true;},3500);
+ }
+};
 const clock=t=>`${Math.floor(t/60).toString().padStart(2,'0')}:${Math.floor(t%60).toString().padStart(2,'0')}`;
 function pause(){seekResume=false;audios.forEach(a=>a.pause());playing=false;$('play').textContent='▶ 播放';}
 async function init(){if(ctx)return;ctx=new (window.AudioContext||window.webkitAudioContext)();gains=audios.map(a=>{const g=ctx.createGain();ctx.createMediaElementSource(a).connect(g).connect(ctx.destination);return g});volume();}
@@ -147,7 +163,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing){p
 function validate(data){if(data.version!==1||!Array.isArray(data.notes)||!data.notes.length)throw Error('需要 version:1 和非空 notes 数组');let prev=-1;for(const n of data.notes){if(![n.start,n.end,n.midi,n.x,n.y,n.w,n.h].every(Number.isFinite)||!Number.isInteger(n.page)||n.page<1||n.start<prev||n.end<=n.start||n.start<0||n.midi<0||n.midi>127||n.x<0||n.y<0||n.w<=0||n.h<=0||n.x+n.w>1||n.y+n.h>1)throw Error('标注时间、音高或页面坐标无效');prev=n.start}return data.notes}
 $('mapFile').onchange=async()=>{try{const f=$('mapFile').files[0];if(!f)return;const parsed=validate(JSON.parse(await f.text()));events=parsed;document.querySelectorAll('.notes').forEach(e=>e.replaceChildren());events.forEach((n,i)=>{const b=document.createElement('button');b.className='note';b.style.cssText=`left:${n.x*100}%;top:${n.y*100}%;width:${n.w*100}%;height:${n.h*100}%`;b.setAttribute('aria-label',`跳转到 ${clock(n.start)}，音高 ${n.midi}`);b.onclick=()=>{if(!duration){status('请先加载双轨音频');return}seek(n.start)};b.dataset.index=i;document.querySelector(`[data-page="${n.page}"] .notes`).append(b)});$('mapStatus').textContent=`已载入 ${events.length} 个音符标注`;lastNote=-1;}catch(e){status('标注未加载：'+e.message)}};
 function draw(){}
-function render(){if(manualEditorOpen){manualEditorRender(audios[0].currentTime||0);return}if(dragging){renderFollow(previewTime||0);return}const t=audios[0].currentTime||0;renderFollow(t);$('time').textContent=`${clock(t)} / ${clock(duration)}`;$('seek').value=t;let idx=events.findIndex(n=>t>=n.start&&t<n.end);const manual=ManualPath.positionAt(activeManual,t);if(manual){idx=events.findIndex(n=>!n.holding&&n.page===manual.page&&manual.x>=n.x&&manual.x<=n.x+n.w&&Math.abs((n.followY??n.y)-manual.y)<manual.h);}if(idx!==lastNote){for(const index of [lastNote,lastNote+1])if(index>=0)document.querySelector(`.note[data-index="${index}"]`)?.classList.remove('active','next');if(idx>=0){document.querySelector(`.note[data-index="${idx}"]`)?.classList.add('active');document.querySelector(`.note[data-index="${idx+1}"]`)?.classList.add('next');}lastNote=idx}}
+function render(){if(manualEditorOpen){manualEditorRender(audios[0].currentTime||0);return}if(dragging){renderFollow(previewTime||0);return}const t=audios[0].currentTime||0;if(typeof window.tjCheckABLoop==='function')window.tjCheckABLoop(t);renderFollow(t);$('time').textContent=`${clock(t)} / ${clock(duration)}`;$('seek').value=t;let idx=events.findIndex(n=>t>=n.start&&t<n.end);const manual=ManualPath.positionAt(activeManual,t);if(manual){idx=events.findIndex(n=>!n.holding&&n.page===manual.page&&manual.x>=n.x&&manual.x<=n.x+n.w&&Math.abs((n.followY??n.y)-manual.y)<manual.h);}if(idx!==lastNote){for(const index of [lastNote,lastNote+1])if(index>=0)document.querySelector(`.note[data-index="${index}"]`)?.classList.remove('active','next');if(idx>=0){document.querySelector(`.note[data-index="${idx}"]`)?.classList.add('active');document.querySelector(`.note[data-index="${idx+1}"]`)?.classList.add('next');}lastNote=idx}}
 setInterval(()=>{if(!playing)return;if(audios[0].currentTime>=duration){pause();return}const drift=audios[1].currentTime-audios[0].currentTime;if(!seekController.busy&&Math.abs(drift)>.4){seek(audios[0].currentTime);return}render()},250);
 function animationFrame(){if(playing||dragging)render();requestAnimationFrame(animationFrame)}requestAnimationFrame(animationFrame);
 // Built-in stems share the untouched MV timeline. No automatic playback.
