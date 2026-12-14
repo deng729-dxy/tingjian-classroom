@@ -13,63 +13,50 @@
       <small>声乐简谱课堂</small>
     </div>
     <p class="label">课堂曲目 · 01</p>
-    <button class="song" data-song-id="builtin">胡琴说 <small>王莉 / 汤非 · 男女对唱</small></button>
-    <p class="aside-note">跟着主旋律，轻松练唱。</p>
+    <button class="song" data-song-id="builtin">胡琴说</button>
   </aside>
 
   <main class="workspace">
     <header class="song-header">
       <div class="song-heading">
-        <p class="label">声乐课堂 / 在线练唱</p>
         <h1>胡琴说</h1>
-        <p class="song-subtitle">张名河 词 · 孟庆云 曲 <span>♯F 调 · 4/4 · ♩ = 56</span></p>
       </div>
       <div class="header-actions">
-        <details class="ref-popover">
-          <summary class="btn-secondary">原唱对照</summary>
-          <div class="ref-card">
-            <p class="ref-tip">完整原唱混音参考（用于对照原曲节奏与唱法）</p>
-            <audio id="reference" controls preload="none" src="assets/mv-reference.m4a"></audio>
+        <button id="zoomFollowBtn" type="button" class="btn-secondary" aria-pressed="false">放大跟唱</button>
+        <button id="shareSongBtn" type="button" class="btn-secondary">分享</button>
+        <a class="btn-secondary" href="胡琴说-原谱.pdf" download>原谱 PDF ↗</a>
+        <details class="settings-popover">
+          <summary class="btn-secondary" aria-label="跟谱设置">⚙</summary>
+          <div class="settings-card">
+            <label class="tool-toggle"><input id="follow" type="checkbox" checked> 自动翻页</label>
+            <label class="tool-toggle"><input id="showBar" type="checkbox" checked> 显示扫色</label>
+            <label class="tool-select">样式
+              <select id="followStyle">
+                <option value="sweep">主旋律扫色</option>
+                <option value="line">精细指针</option>
+              </select>
+            </label>
+            <label class="tool-select">提前翻页
+              <select id="lookAhead">
+                <option value="0">不提前</option>
+                <option value="1.5" selected>1.5 秒</option>
+                <option value="3">3 秒</option>
+              </select>
+            </label>
           </div>
         </details>
-        <a class="btn-secondary" href="胡琴说-原谱.pdf" download>下载原谱 PDF ↗</a>
       </div>
     </header>
 
-    <!-- 保留隐藏的本地调试替换节点，兼容旧接口但不占用正常界面 -->
+    <!-- 隐藏兼容节点，不占界面空间 -->
+    <audio id="reference" preload="none" src="assets/mv-reference.m4a" hidden></audio>
+    <span id="mapStatus" hidden></span>
     <section class="notice dev-hidden-notice" hidden>
-      <strong>MV 分轨试听版</strong>
-      <p>伴奏与真人演唱由 MV 自动分离。</p>
-      <details>
-        <summary>替换测试素材</summary>
-        <div class="imports">
-          <label>伴奏音轨<input id="backFile" type="file" accept="audio/*"></label>
-          <label>人声导唱<input id="voiceFile" type="file" accept="audio/*"></label>
-          <label>逐音时间标注 JSON<input id="mapFile" type="file" accept=".json,application/json"></label>
-        </div>
-        <p id="files">音频只在本机使用，不会上传。</p>
-      </details>
+      <input id="backFile" type="file" accept="audio/*">
+      <input id="voiceFile" type="file" accept="audio/*">
+      <input id="mapFile" type="file" accept=".json,application/json">
+      <p id="files"></p>
     </section>
-
-    <div class="score-tools">
-      <span class="score-pages-badge">原版简谱 · 2 页</span>
-      <label class="tool-toggle"><input id="follow" type="checkbox" checked> 自动翻页</label>
-      <label class="tool-toggle"><input id="showBar" type="checkbox" checked> 显示扫色</label>
-      <label class="tool-select">样式
-        <select id="followStyle">
-          <option value="sweep">主旋律扫色</option>
-          <option value="line">精细指针</option>
-        </select>
-      </label>
-      <label class="tool-select">提前翻页
-        <select id="lookAhead">
-          <option value="0">不提前</option>
-          <option value="1.5" selected>1.5 秒</option>
-          <option value="3">3 秒</option>
-        </select>
-      </label>
-      <span id="mapStatus" class="map-status">准备就绪</span>
-    </div>
 
     <section id="scores" class="scores-stage">
       <div class="page" data-page="1">
@@ -85,6 +72,7 @@
 
   <footer class="player-bar">
     <button id="play" disabled aria-label="播放">▶ 播放</button>
+    <button id="abLoopBtn" type="button" class="btn-loop" aria-pressed="false" title="在简谱上点选起点和终点循环精练">A-B 循环</button>
     <div class="timeline">
       <input id="seek" type="range" min="0" max="1" step="0.01" value="0" disabled aria-label="播放进度">
       <span id="time">00:00 / 00:00</span>
@@ -94,10 +82,10 @@
       <label class="mixer-item"><span>导唱</span><output id="vgValue">50%</output><input id="vg" type="range" min="0" max="100" value="50"></label>
       <label class="mixer-item speed-item"><span>速度</span>
         <select id="speed">
-          <option value="0.5">0.5× 慢练</option>
+          <option value="0.5">0.5×</option>
           <option value="0.67">0.67×</option>
           <option value="0.85">0.85×</option>
-          <option value="1" selected>1.0× 原速</option>
+          <option value="1" selected>1.0×</option>
         </select>
       </label>
     </div>
@@ -106,17 +94,18 @@
       <div data-buffer-track><span>导唱</span><progress max="100" aria-label="导唱缓冲进度"></progress><output>连接中</output></div>
       <p data-buffer-message role="status"></p>
     </section>
-    <p id="status" role="status">请选择一首曲目开始练唱。</p>
+    <p id="status" class="status-toast" role="status" hidden></p>
   </footer>
 
-  
-  
-  
-  
-  
-  
-  
-  
-  
-<script>(function(){var b="https://cdn.jsdelivr.net/gh/deng729-dxy/tingjian-classroom@9b042823b1102739a3455b19231d73049f18a5b8/",f=["manual-path.js?v=50caff19f028", "follow.js?v=0d27aa12d818", "audio-sync.js?v=862df919206a", "app.js?v=4cf897c0153a", "library.js?v=3de70ffcad63", "materials.js?v=7130f24dfa73", "manual-range.js?v=6e86a8387988", "manual-editor.js?v=885a4a9915fc", "offline.js?v=3d74d45fe3a5"];window.__TJ_ASSETS=f.map(function(n){return b+n});Promise.all(f.map(function(n){return fetch(b+n).then(function(r){if(!r.ok)throw 0;return r.text()}).catch(function(){return fetch(n).then(function(r){if(!r.ok)throw 0;return r.text()})})})).then(function(a){a.forEach(function(t){var s=document.createElement("script");s.textContent=t;document.head.appendChild(s)})}).catch(function(){f.forEach(function(n){var s=document.createElement("script");s.src=n;document.head.appendChild(s)})})})();</script></body>
+  <script src="manual-path.js?v=50caff19f028" defer></script>
+  <script src="follow.js?v=0d27aa12d818" defer></script>
+  <script src="audio-sync.js?v=862df919206a" defer></script>
+  <script src="app.js?v=4cf897c0153a" defer></script>
+  <script src="library.js?v=3de70ffcad63" defer></script>
+  <script src="materials.js?v=7130f24dfa73" defer></script>
+  <script src="manual-range.js?v=6e86a8387988" defer></script>
+  <script src="manual-editor.js?v=885a4a9915fc" defer></script>
+  <script src="teaching-tools.js?v=ui4" defer></script>
+  <script src="offline.js?v=3d74d45fe3a5" defer></script>
+</body>
 </html>
