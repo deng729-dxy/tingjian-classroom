@@ -61,7 +61,11 @@ function isCode(path) { return /\.(js|css)$/i.test(path); }
 
 async function cacheFirst(name, req) {
   const cache = await caches.open(name);
-  const hit = await cache.match(req.url);
+  let hit = await cache.match(req.url);
+  if (!hit) {
+    // Fallback match ignoring query string if exact versioned key not present.
+    hit = await cache.match(req.url, { ignoreSearch: true });
+  }
   if (hit) return hit;
   const res = await fetch(req);
   if (res && res.ok) cache.put(req.url, res.clone()).catch(() => {});
@@ -127,7 +131,8 @@ async function audioResponse(req, fromCdn) {
   if (DEV && !fromCdn) return fetch(req);
   try {
     const cache = await caches.open(AUDIO);
-    const hit = await cache.match(req.url);
+    let hit = await cache.match(req.url);
+    if (!hit) hit = await cache.match(req.url, { ignoreSearch: true });
     if (hit) {
       const size = Number(hit.headers.get('Content-Length') || 0);
       if (size) return await sliceFromCache(hit, req);

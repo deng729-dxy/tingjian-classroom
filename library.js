@@ -44,7 +44,8 @@ function updateActiveSongHighlight(){
  if(labelEl)labelEl.textContent=`曲目列表 · ${String(total).padStart(2,'0')}`;
 }
 async function refreshLibrary(){try{const [stateResponse,r]=await Promise.all([fetch('library-state.json?v='+Date.now(),{cache:'no-store'}),fetch('catalog.json?v='+Date.now(),{cache:'no-store'})]);if(stateResponse.ok){const state=await stateResponse.json();builtinHidden=!!state.builtinHidden;builtinLabel=state.builtinLabel||'';if(state.builtinTitle){firstTitle=state.builtinTitle;document.querySelector('aside > .song').firstChild.textContent=firstTitle+' ';if(selectedSong?.id==='builtin')document.querySelector('header h1').textContent=firstTitle;}document.querySelector('aside > .song').firstChild.textContent=(builtinLabel?builtinLabel+' · ':'')+firstTitle+' ';document.querySelector('aside > .song').hidden=builtinHidden;}if(!r.ok)return;librarySongs=await r.json();if(!initialSongLoaded){initialSongLoaded=true;if(!builtinHidden)loadSong({id:'builtin',title:firstTitle,base:'assets/',reference:'assets/mv-reference.m4a'});else if(librarySongs.some(s=>s.state==='ready'))loadSong(librarySongs.find(s=>s.state==='ready'));else emptyLibrary()}const sig=JSON.stringify({owner:ownerAccess,mode:managementMode,builtinHidden,builtinLabel,firstTitle,songs:librarySongs.map(s=>[s.id,s.title,s.displayLabel,s.state,s.stage,s.progress,s.alignmentState,s.manualRangeCount,s.cloudSync,s.cloudMessage,s.replacement?.status,s.replacement?.progress])});if(sig!==lastLibrarySignature){lastLibrarySignature=sig;songList.replaceChildren();librarySongs.forEach((song,i)=>{const b=document.createElement('button');b.className='song';b.dataset.songId=song.id;const title=document.createElement('span');title.className='song-title';title.textContent=`${song.displayLabel??('曲目 '+(i+2))}${(song.displayLabel??('曲目 '+(i+2)))?' · ':''}${song.title}`;const sub=document.createElement('small');if(ownerAccess){const parts=[];if(song.manualRangeCount)parts.push('已人工校准 '+song.manualRangeCount+' 段');if(song.state!=='ready')parts.push(song.stage||'处理中');else if(song.alignmentState==='processing')parts.push('正在重新对齐…');else if(song.cloudSync==='uploading')parts.push('同步公网中…');else if(song.cloudSync==='error'||song.cloudSync==='auth_required')parts.push(song.cloudMessage||'同步待重试');else parts.push('可练唱');if(song.replacement)parts.push(song.replacement.message+(song.replacement.status==='processing'?' ('+song.replacement.progress+'%)':''));sub.textContent=parts.join(' · ');}else{sub.textContent=song.manualRangeCount?'精选校准简谱':'动态跟谱练唱';}b.append(title,sub);b.disabled=song.state!=='ready';b.onclick=()=>loadSong(song);const entry=document.createElement('div');entry.className='library-entry';entry.append(b);if(ownerAccess&&song.replacement&&['uploading','processing','failed'].includes(song.replacement.status)){const details=document.createElement('button');details.className='delete-song';details.textContent='查看素材更新';details.onclick=()=>openMaterials(song);entry.append(details)}addSelection(entry,song.id,song.title);songList.append(entry)});renderManagement();}updateActiveSongHighlight();observeMaterialUpdates();if(!manualEditorOpen&&selectedSong){const current=librarySongs.find(s=>s.id===selectedSong.id);if(current&&(current.manualFollowRevision||0)!==(selectedSong.manualFollowRevision||0)){selectedSong.manualFollowRevision=current.manualFollowRevision;readManualForSong(current);}}const current=librarySongs.find(s=>s.id===importId);if(current&&!transferring)importPercent(current.progress||0,current.stage+'（处理阶段估算）');const running=librarySongs.find(s=>s.state==='processing');if(!current&&!transferring&&running)$('importProgress').textContent=running.stage;}catch{}}
-function resetTracks(){bufferProgress.reset();seekController.cancel();seekEpoch++;dragging=false;previewTime=null;pause();$('reference').pause();events=[];activeManual=null;activeBeats=[];lastNote=-1;lastFollowLine='';pitchCandidates=[];duration=0;$('seek').disabled=true;$('play').disabled=true;activeLyric=-1;$('speed').value='1';$('bg').value='100';$('vg').value='50';volume();audios.forEach(a=>{a.playbackRate=1});}
+function resetTracks(){bufferProgress.reset();seekController.cancel();seekEpoch++;dragging=false;previewTime=null;pause();$('reference').pause();audios.forEach(a=>{a.removeAttribute('src');delete a.dataset.pendingSrc;delete a.dataset.originSrc;a.playbackRate=1});events=[];activeManual=null;activeBeats=[];lastNote=-1;lastFollowLine='';pitchCandidates=[];duration=0;$('seek').disabled=true;$('play').disabled=true;activeLyric=-1;$('speed').value='1';$('bg').value='100';$('vg').value='50';volume();}
+const songMapCache=new Map(),songManualCache=new Map();
 let songLoadVersion=0;
 function scoreImage(base,name,song,index){
  const image=document.createElement('img');
@@ -81,8 +82,7 @@ function startSong(song,base){
  audios[1].dataset.originSrc=versionedUrl(base+'vocals.m4a',song);
  audios[0].dataset.pendingSrc=tjMediaUrl(base+'accompaniment.m4a',song);
  audios[1].dataset.pendingSrc=tjMediaUrl(base+'vocals.m4a',song);
- // 音轨此刻不设 src、不发请求：先让谱面与时间轴把带宽用完，再由 warmTracks() 装载音频。
- bufferProgress.start();
+ // 音轨此刻不设 src、不发请求：先让谱面与时间轴把带宽用完，再由 warmTracks() 装载音频与启动缓冲进度。
  dialog.close();
 }
 async function showLyricFallback(song,base,version){
@@ -127,7 +127,7 @@ async function loadSong(song){
  startSong(song,base);
  const firstPage=song.firstScorePage;
  const previewImage=firstPage?scoreImage(base,firstPage,song,0):null;
- const warm=()=>{if(version===songLoadVersion)warmTracks()};
+ const warm=()=>{if(version===songLoadVersion){warmTracks();if(typeof window.tjAutoCacheSong==='function')window.tjAutoCacheSong(song);}};
  if(previewImage){
   const preview=document.createElement('div');
   preview.className='page';
@@ -141,8 +141,8 @@ async function loadSong(song){
  $('scores').addEventListener('load',warm,{capture:true,once:true});
  setTimeout(warm,15000);
  const mapUrl=base+'score-map.json'+(song.scoreRevision?'?v='+song.scoreRevision:'');
- const mapRequest=fetch(mapUrl,{cache:song.scoreRevision?'default':'no-cache'})
-  .then(response=>response.ok?response.json():null).catch(()=>null);
+ const mapRequest=songMapCache.has(mapUrl)?Promise.resolve(songMapCache.get(mapUrl)):fetch(mapUrl,{cache:song.scoreRevision?'default':'no-cache'})
+  .then(response=>response.ok?response.json():null).then(data=>{if(data)songMapCache.set(mapUrl,data);return data;}).catch(()=>null);
  let mapUnavailable=false;
  fetchManualForSong(song).then(data=>{
   if(version!==songLoadVersion||selectedSong?.id!==song.id)return;
@@ -240,8 +240,11 @@ async function fetchManualForSong(song){
  try{
   const base=song.base||`library/${song.id}/`;
   const url=base+'follow-path.json'+(song.manualFollowRevision?'?v='+song.manualFollowRevision:'');
+  if(!ownerAccess&&songManualCache.has(url))return songManualCache.get(url);
   const response=await fetch(url,{cache:'no-cache'});
-  return response.ok?await response.json():null;
+  const data=response.ok?await response.json():null;
+  if(data&&!ownerAccess)songManualCache.set(url,data);
+  return data;
  }catch{return null;}
 }
 async function readManualForSong(song){
