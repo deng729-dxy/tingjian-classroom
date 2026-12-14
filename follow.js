@@ -1,13 +1,43 @@
 // Positions are derived only from timed score annotations, never total song duration.
 (function(scope){
+function sameRowNote(a,b){
+ if(!a||!b||a.holding||b.holding||a.page!==b.page)return false;
+ const ay=a.followY??a.y,ah=a.followH??a.h,by=b.followY??b.y,bh=b.followH??b.h;
+ return Math.abs(by-ay)<Math.max(ah,bh)*.7;
+}
 function positionAt(notes,time){
- const i=notes.findIndex(n=>time>=n.start&&time<n.end);
- if(i<0)return null;
- const a=notes[i],b=notes[i+1],progress=(time-a.start)/(a.end-a.start);
- const y=a.followY??a.y,h=a.followH??a.h;
- const sameLine=!a.holding&&b&&!b.holding&&b.page===a.page&&Math.abs((b.followY??b.y)-y)<Math.max(h,b.followH??b.h)*.7&&b.x>a.x&&Math.abs(b.start-a.end)<.05;
- const localSweep=!a.holding?a.w*.5*progress:0;
- return {page:a.page,x:a.sweep?a.x+a.w*progress:a.x+a.w/2+(sameLine?(b.x+b.w/2-a.x-a.w/2)*progress:localSweep),y,h,index:i};
+ if(!Array.isArray(notes)||!notes.length)return null;
+ let i=-1;
+ for(let k=0;k<notes.length;k++){
+  if(time>=notes[k].start&&time<notes[k].end){i=k;break;}
+ }
+ if(i>=0){
+  const a=notes[i],b=notes[i+1];
+  const span=Math.max(1e-4,a.end-a.start);
+  const progress=Math.max(0,Math.min(1,(time-a.start)/span));
+  const y=a.followY??a.y,h=a.followH??a.h;
+  if(a.holding){
+   return {page:a.page,x:a.x,y,h,index:i,holding:true};
+  }
+  const contiguous=sameRowNote(a,b)&&b.x>a.x&&Math.abs(b.start-a.end)<.06;
+  // Sweep smoothly across the printed glyph width (a.x -> a.x + a.w),
+  // and bridge cleanly toward the next note's left edge when contiguous on the same line.
+  const targetX=contiguous?Math.max(a.x+a.w,b.x):a.x+a.w;
+  const x=a.sweep?a.x+a.w*progress:a.x+(targetX-a.x)*progress;
+  return {page:a.page,x,y,h,index:i,holding:false};
+ }
+ // Bridge short breath/barline gaps on the same line so the sweep highlight does not flicker off.
+ for(let k=0;k<notes.length-1;k++){
+  const prev=notes[k],next=notes[k+1];
+  if(time>=prev.end&&time<next.start){
+   if(sameRowNote(prev,next)&&next.x>prev.x&&(next.start-prev.end)<=1.5){
+    const y=prev.followY??prev.y,h=prev.followH??prev.h;
+    return {page:prev.page,x:prev.x+prev.w,y,h,index:k,holding:false,between:true};
+   }
+   break;
+  }
+ }
+ return null;
 }
 function sweepStart(notes,position){
  const {page,y,h,index,x}=position;
