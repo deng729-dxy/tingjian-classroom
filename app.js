@@ -23,9 +23,9 @@ function renderFollow(t){
  if(manualEditorOpen){manualEditorRender(t);return;}
  const here=ManualPath.positionAt(activeManual,t)||scorePositionAt(events,t);
  if(!here){clearFollowPaint();return;}
- const note=events[here.index];
+ const note=here.index>=0?events[here.index]:null;
  if($('scores').dataset.mode==='melody_alignment'){
-  const message=here.source==='manual'?'教师人工路径 · 已保存片段':note.holding?note.text+' · 当前位置保持':'旋律跟随 · 音符 '+note.text+' · 自动对齐';
+  const message=here.source==='manual'?'人工校准路径':note?.holding?'前奏 / 间奏等待中':here.between?'乐句衔接中':'主旋律跟随 · 音符 '+(note?.text||'');
   if(message!==paintedMapStatus||$('mapStatus').textContent!==message)$('mapStatus').textContent=paintedMapStatus=message;
  }
  const page=$('scores').querySelector(`[data-page="${here.page}"]`);
@@ -41,14 +41,14 @@ function renderFollow(t){
   const rowKey=here.page+':'+here.y+':'+here.h;
   if(rowKey!==paintedRow){
    for(const layer of [paintedCursor,paintedSweep]){
-    layer.style.top=Math.max(0,here.y-.008)*100+'%';
-    layer.style.height=(here.h+.016)*100+'%';
+    layer.style.top=Math.max(0,here.y-.006)*100+'%';
+    layer.style.height=(here.h+.012)*100+'%';
    }
    paintedRow=rowKey;
   }
   paintedCursor.hidden=false;
   paintedCursor.style.transform=`translateX(${here.x*100}%)`;
-  const sweep=$('followStyle').value==='sweep'&&!note?.holding;
+  const sweep=$('followStyle').value==='sweep'&&!here.holding&&!note?.holding;
   paintedSweep.hidden=!sweep;
   if(sweep){
    const key=here.source==='manual'?rowKey:here.index;
@@ -86,7 +86,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeAudi
 function volume(){['bg','vg'].forEach((id,i)=>{const v=Number($(id).value)/100;$(id+'Value').value=Math.round(v*100)+'%';if(gains)gains[i].gain.setTargetAtTime(v,ctx.currentTime,.015)})}
 ['bg','vg'].forEach(id=>$(id).oninput=volume);
 ['backFile','voiceFile'].forEach((id,i)=>$(id).onchange=()=>{pause();const f=$(id).files[0];if(!f)return;if(urls[i])URL.revokeObjectURL(urls[i]);urls[i]=URL.createObjectURL(f);audios[i].src=urls[i];$('play').disabled=true;audios[i].load();bufferProgress.start();status('正在加载 '+f.name)});
-audios.forEach(a=>{a.preload='metadata';a.preservesPitch=true;a.onloadedmetadata=()=>{if(audios.every(x=>Number.isFinite(x.duration)&&x.duration>0)){duration=Math.min(...audios.map(x=>x.duration));$('seek').max=duration;$('seek').disabled=false;$('play').disabled=false;status('双轨已加载；起点和逐音同步尚需人工核验。'+(Math.abs(audios[0].duration-audios[1].duration)>.2?' 两轨时长不一致，播放以较短音轨为准。':''))}};a.onerror=()=>{if(switchToOrigin(a))return;pause();$('play').disabled=true;status('音频读取失败：'+(a.error&&a.error.code?a.error.code:'未知'))};a.onended=pause;});
+audios.forEach(a=>{a.preload='metadata';a.preservesPitch=true;a.onloadedmetadata=()=>{if(audios.every(x=>Number.isFinite(x.duration)&&x.duration>0)){duration=Math.min(...audios.map(x=>x.duration));$('seek').max=duration;$('seek').disabled=false;$('play').disabled=false;status('音频已就绪，点击播放或点击简谱音符即可练唱'+(Math.abs(audios[0].duration-audios[1].duration)>.2?'（两轨时长略有差异，以较短轨为准）':''))}};a.onerror=()=>{if(switchToOrigin(a))return;pause();$('play').disabled=true;status('音频读取失败：'+(a.error&&a.error.code?a.error.code:'未知'))};a.onended=pause;});
 // 谱面优先：曲目切换时只取元数据，等谱面解码完成或用户点播放时才真正缓冲音轨，
 // 避免两条 6MB 音轨同时抢带宽把谱面和歌词挤到后面（手机与低带宽下差别最大）。
 let warmedFor='';
@@ -125,7 +125,7 @@ $('play').onclick=async()=>{if(seekController.busy){seekController.cancel();paus
  try{await init();resumeAudio()}catch(e){}
  warmTracks();status('正在加载双轨音频…');
  if(!duration&&!await waitBothTracks(25000)){pause();status('音轨还没有就绪，请保持网络后重试，或先点“离线缓存”。');return}
- try{await init();await ctx.resume();seekResume=true;await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status(ctx.state==='running'?'双轨试听中 · 音频内容与同步尚未验收':'音频已加载；再点一次“播放”即可出声（浏览器要求手势放行音频）')}
+ try{await init();await ctx.resume();seekResume=true;await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status(ctx.state==='running'?'正在播放 · 点击简谱任意音符可跳转':'音频已加载，再点一次“播放”即可出声')}
  catch(e){if(audios.some(a=>a.dataset.originSrc)){audios.forEach(switchToOrigin);await waitBothTracks(20000);try{await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status('已切换备用线路，正在播放');return}catch(err){pause();status('无法播放：'+err.message);return}}pause();status('无法播放：'+e.message)}};
 async function seek(t){
  const epoch=++seekEpoch;
@@ -144,14 +144,14 @@ let stallTimer=null;
 function watchStall(){clearTimeout(stallTimer);stallTimer=setTimeout(()=>{if(!playing||seekController.busy)return;if(audios.some(a=>a.readyState<3)){pause();status('网络较慢，双轨已暂停缓冲；就绪后点“播放”继续。')}},3000)}
 audios.forEach(a=>{a.addEventListener('waiting',()=>{if(playing&&!seekController.busy)watchStall()});a.addEventListener('playing',()=>clearTimeout(stallTimer));a.addEventListener('canplay',()=>clearTimeout(stallTimer))});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing){pause();status('页面进入后台，已暂停双轨。')}});
-function validate(data){if(data.version!==1||!Array.isArray(data.notes)||!data.notes.length)throw Error('需要 version:1 和非空 notes 数组');let prev=-1;for(const n of data.notes){if(![n.start,n.end,n.midi,n.x,n.y,n.w,n.h].every(Number.isFinite)||![1,2].includes(n.page)||n.start<prev||n.end<=n.start||n.start<0||n.midi<0||n.midi>127||n.x<0||n.y<0||n.w<=0||n.h<=0||n.x+n.w>1||n.y+n.h>1)throw Error('标注时间、音高或页面坐标无效');prev=n.start}return data.notes}
+function validate(data){if(data.version!==1||!Array.isArray(data.notes)||!data.notes.length)throw Error('需要 version:1 和非空 notes 数组');let prev=-1;for(const n of data.notes){if(![n.start,n.end,n.midi,n.x,n.y,n.w,n.h].every(Number.isFinite)||!Number.isInteger(n.page)||n.page<1||n.start<prev||n.end<=n.start||n.start<0||n.midi<0||n.midi>127||n.x<0||n.y<0||n.w<=0||n.h<=0||n.x+n.w>1||n.y+n.h>1)throw Error('标注时间、音高或页面坐标无效');prev=n.start}return data.notes}
 $('mapFile').onchange=async()=>{try{const f=$('mapFile').files[0];if(!f)return;const parsed=validate(JSON.parse(await f.text()));events=parsed;document.querySelectorAll('.notes').forEach(e=>e.replaceChildren());events.forEach((n,i)=>{const b=document.createElement('button');b.className='note';b.style.cssText=`left:${n.x*100}%;top:${n.y*100}%;width:${n.w*100}%;height:${n.h*100}%`;b.setAttribute('aria-label',`跳转到 ${clock(n.start)}，音高 ${n.midi}`);b.onclick=()=>{if(!duration){status('请先加载双轨音频');return}seek(n.start)};b.dataset.index=i;document.querySelector(`[data-page="${n.page}"] .notes`).append(b)});$('mapStatus').textContent=`已载入 ${events.length} 个音符标注 · 内容待核验`;$('contourEmpty').hidden=true;draw();lastNote=-1;}catch(e){status('标注未加载：'+e.message)}};
 function draw(){const pitched=events.filter(n=>!n.rest&&!n.holding&&n.midi>0);if(!pitched.length){$('contour').replaceChildren();return}const max=events.at(-1)?.end||1,lo=Math.min(...pitched.map(n=>n.midi))-2,hi=Math.max(...pitched.map(n=>n.midi))+2;const points=pitched.map(n=>`${n.start/max*1000},${55-(n.midi-lo)/(hi-lo)*50}`).join(' ');$('contour').innerHTML=`<polyline points="${points}" fill="none" stroke="#4e8b71" stroke-width="2"/><line id="cursor" x1="0" x2="0" y1="0" y2="60" stroke="#153e32" stroke-width="3"/>`;}
 function scrub(e){if((!events.length&&!pitchCandidates.length)||!duration)return;const r=$('contour').getBoundingClientRect();previewScrub((e.clientX-r.left)/r.width*(events.at(-1)?.end||duration))}
 $('contour').onpointerdown=e=>{$('contour').setPointerCapture(e.pointerId);beginScrub();scrub(e)};$('contour').onpointermove=e=>{if($('contour').hasPointerCapture(e.pointerId))scrub(e)};
 $('contour').onpointerup=endScrub;$('contour').onpointercancel=endScrub;
-function render(){if(manualEditorOpen){manualEditorRender(audios[0].currentTime||0);return}if(dragging){renderFollow(previewTime||0);return}const t=audios[0].currentTime||0;renderFollow(t);$('time').textContent=`${clock(t)} / ${clock(duration)}`;$('seek').value=t;let idx=events.findIndex(n=>t>=n.start&&t<n.end);const manual=ManualPath.positionAt(activeManual,t);if(manual){idx=events.findIndex(n=>!n.holding&&n.page===manual.page&&manual.x>=n.x&&manual.x<=n.x+n.w&&Math.abs((n.followY??n.y)-manual.y)<manual.h);}if(idx!==lastNote){for(const index of [lastNote,lastNote+1])if(index>=0)document.querySelector(`.note[data-index="${index}"]`)?.classList.remove('active','next');if(idx>=0){document.querySelector(`.note[data-index="${idx}"]`)?.classList.add('active');document.querySelector(`.note[data-index="${idx+1}"]`)?.classList.add('next');}if(false){const next=events[Math.min(idx+1,events.length-1)];const p=document.querySelector(`[data-page="${next.page}"]`);const y=p.getBoundingClientRect().top+next.y*p.clientHeight;if(y>innerHeight-260||y<120)window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.3),behavior:'smooth'})}lastNote=idx}const cursor=$('cursor');if(cursor){const x=t/events.at(-1).end*1000;cursor.setAttribute('x1',x);cursor.setAttribute('x2',x)}}
-setInterval(()=>{if(playing){if(audios[0].currentTime>=duration){pause();return}const drift=audios[1].currentTime-audios[0].currentTime,rate=Number($('speed').value);if(!seekController.busy){if(Math.abs(drift)>.4){seek(audios[0].currentTime);return}/* Playback rate changes only when the teacher selects a speed. */}}render()},250);
+function render(){if(manualEditorOpen){manualEditorRender(audios[0].currentTime||0);return}if(dragging){renderFollow(previewTime||0);return}const t=audios[0].currentTime||0;renderFollow(t);$('time').textContent=`${clock(t)} / ${clock(duration)}`;$('seek').value=t;let idx=events.findIndex(n=>t>=n.start&&t<n.end);const manual=ManualPath.positionAt(activeManual,t);if(manual){idx=events.findIndex(n=>!n.holding&&n.page===manual.page&&manual.x>=n.x&&manual.x<=n.x+n.w&&Math.abs((n.followY??n.y)-manual.y)<manual.h);}if(idx!==lastNote){for(const index of [lastNote,lastNote+1])if(index>=0)document.querySelector(`.note[data-index="${index}"]`)?.classList.remove('active','next');if(idx>=0){document.querySelector(`.note[data-index="${idx}"]`)?.classList.add('active');document.querySelector(`.note[data-index="${idx+1}"]`)?.classList.add('next');}lastNote=idx}const cursor=$('cursor');const maxEnd=events.length?events[events.length-1].end:0;if(cursor&&maxEnd>0){const x=Math.min(1000,Math.max(0,t/maxEnd*1000));cursor.setAttribute('x1',x);cursor.setAttribute('x2',x)}}
+setInterval(()=>{if(!playing)return;if(audios[0].currentTime>=duration){pause();return}const drift=audios[1].currentTime-audios[0].currentTime;if(!seekController.busy&&Math.abs(drift)>.4){seek(audios[0].currentTime);return}render()},250);
 function animationFrame(){if(playing||dragging)render();requestAnimationFrame(animationFrame)}requestAnimationFrame(animationFrame);
 // Built-in stems share the untouched MV timeline. No automatic playback.
 // The library selects the initial song; do not download the built-in tracks first.
