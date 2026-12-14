@@ -404,7 +404,185 @@
 
   window.tjSyncTeacherTools = function (isOwner) {
     annotateBtn.hidden = !isOwner;
+    routeCardBtn.hidden = !isOwner;
     if (!isOwner) setAnnotateMode(false);
+  };
+
+  // ---------- 6. Teacher "5-Second Lyric Route Confirmation Card" ----------
+  let activeScoreMap = null;
+  const routeCardBtn = document.createElement('button');
+  routeCardBtn.id = 'routeCardBtn';
+  routeCardBtn.type = 'button';
+  routeCardBtn.className = 'btn-secondary teacher-only';
+  routeCardBtn.textContent = '歌词路线';
+  routeCardBtn.hidden = true;
+  document.querySelector('.header-actions')?.prepend(routeCardBtn);
+
+  const routeDialog = document.createElement('dialog');
+  routeDialog.className = 'import-dialog route-card-dialog';
+  routeDialog.innerHTML = `
+    <button class="close-dialog" type="button" aria-label="关闭">×</button>
+    <h2>歌词演唱路线确认卡</h2>
+    <p class="route-card-tip">按演唱顺序列出每一行中文歌词。若反复跳错行或漏了某段，可直接调整行号/顺序后点击「按此路线重算扫色」。</p>
+    <div class="route-plan-list"></div>
+    <div class="route-card-footer">
+      <button type="button" data-route-add>＋ 插入一行</button>
+      <button type="button" data-route-auto>恢复全自动识别</button>
+      <button type="button" data-route-apply class="route-apply-btn">按此路线重算扫色</button>
+    </div>
+  `;
+  document.body.append(routeDialog);
+  routeDialog.querySelector('.close-dialog').onclick = () => routeDialog.close();
+
+  function inferCatalogAndPlan(map) {
+    if (!map) return { catalog: [], plan: [] };
+    let catalog = Array.isArray(map.staffCatalog) && map.staffCatalog.length ? map.staffCatalog.slice() : [];
+    if (!catalog.length && Array.isArray(map.regions)) {
+      const seen = new Map();
+      for (const r of map.regions) {
+        if (r.holding) continue;
+        const key = `${r.page}:${r.row}`;
+        if (!seen.has(key)) seen.set(key, { page: r.page, row: r.row, y: r.y, count: 0 });
+        seen.get(key).count++;
+      }
+      const ocr = Array.isArray(map.ocrRows) ? map.ocrRows : [];
+      catalog = [...seen.values()].sort((a, b) => a.page - b.page || a.row - b.row).map(st => {
+        const lyrics = ocr
+          .filter(o => o.page === st.page && o.y > st.y + 0.005 && o.y < st.y + 0.09)
+          .sort((a, b) => a.x - b.x)
+          .map(o => (o.text || '').replace(/[^\u4e00-\u9fff]/g, ''))
+          .filter(Boolean)
+          .join('');
+        return { page: st.page, row: st.row, lyric: lyrics || '（伴奏 / 音符行）', noteCount: st.count, hasLyric: !!lyrics };
+      });
+    }
+    let plan = Array.isArray(map.routePlan) && map.routePlan.length ? map.routePlan.map(x => ({ ...x })) : [];
+    if (!plan.length && Array.isArray(map.regions)) {
+      const lmap = new Map(catalog.map(c => [`${c.page}:${c.row}`, c.lyric]));
+      for (const r of map.regions) {
+        if (r.holding) {
+          if ((r.text || '').includes('省略间奏') && r.end - r.start >= 3) {
+            plan.push({ kind: 'interlude', page: r.page, row: r.row, start: r.start, end: r.end, lyric: `省略间奏 · 停留等待（${Math.round(r.end - r.start)}秒）` });
+          }
+          continue;
+        }
+        const last = plan[plan.length - 1];
+        if (last && last.kind === 'staff' && last.page === r.page && last.row === r.row && r.start - last.end < 5) {
+          last.end = r.end;
+        } else {
+          plan.push({ kind: 'staff', page: r.page, row: r.row, start: r.start, end: r.end, lyric: lmap.get(`${r.page}:${r.row}`) || '（伴奏 / 音符行）' });
+        }
+      }
+    }
+    return { catalog, plan };
+  }
+
+  let draftCatalog = [], draftPlan = [];
+  function renderRoutePlanEditor() {
+    const list = routeDialog.querySelector('.route-plan-list');
+    list.replaceChildren();
+    if (!draftPlan.length) {
+      const p = document.createElement('p');
+      p.textContent = '当前曲目暂无可编辑的歌词路线。';
+      list.append(p);
+      return;
+    }
+    draftPlan.forEach((step, idx) => {
+      const item = document.createElement('div');
+      item.className = 'route-step-row' + (step.kind === 'interlude' ? ' is-interlude' : '');
+      if (step.kind === 'interlude') {
+        const badge = document.createElement('span');
+        badge.className = 'route-interlude-text';
+        badge.textContent = `── ${step.lyric || '省略间奏 · 停留等待'} ──`;
+        item.append(badge);
+      } else {
+        const num = document.createElement('span');
+        num.className = 'route-step-num';
+        num.textContent = `#${idx + 1}`;
+        const timeTag = document.createElement('button');
+        timeTag.type = 'button';
+        timeTag.className = 'route-time-btn';
+        timeTag.textContent = Number.isFinite(step.start) ? `▶ ${clock(step.start)}` : '待对齐';
+        timeTag.disabled = !Number.isFinite(step.start);
+        timeTag.onclick = () => { if (Number.isFinite(step.start) && typeof seek === 'function') seek(step.start); };
+        const sel = document.createElement('select');
+        sel.className = 'route-staff-select';
+        draftCatalog.forEach(c => {
+          const shortLyric = (c.lyric || '').slice(0, 18);
+          const opt = new Option(`第${c.page}页第${c.row + 1}行 · ${shortLyric}`, `${c.page}:${c.row}`);
+          sel.add(opt);
+        });
+        sel.value = `${step.page}:${step.row}`;
+        sel.onchange = () => {
+          const [pg, rw] = sel.value.split(':').map(Number);
+          const found = draftCatalog.find(c => c.page === pg && c.row === rw);
+          step.page = pg; step.row = rw;
+          if (found) step.lyric = found.lyric;
+        };
+        const ops = document.createElement('span');
+        ops.className = 'route-step-ops';
+        const up = document.createElement('button'); up.type = 'button'; up.textContent = '↑'; up.disabled = idx === 0;
+        up.onclick = () => { [draftPlan[idx - 1], draftPlan[idx]] = [draftPlan[idx], draftPlan[idx - 1]]; renderRoutePlanEditor(); };
+        const dn = document.createElement('button'); dn.type = 'button'; dn.textContent = '↓'; dn.disabled = idx === draftPlan.length - 1;
+        dn.onclick = () => { [draftPlan[idx + 1], draftPlan[idx]] = [draftPlan[idx], draftPlan[idx + 1]]; renderRoutePlanEditor(); };
+        const del = document.createElement('button'); del.type = 'button'; del.textContent = '×'; del.title = '删除此行';
+        del.onclick = () => { draftPlan.splice(idx, 1); renderRoutePlanEditor(); };
+        ops.append(up, dn, del);
+        item.append(num, timeTag, sel, ops);
+      }
+      list.append(item);
+    });
+  }
+
+  routeDialog.querySelector('[data-route-add]').onclick = () => {
+    const first = draftCatalog[0];
+    if (!first) return;
+    draftPlan.push({ kind: 'staff', page: first.page, row: first.row, lyric: first.lyric });
+    renderRoutePlanEditor();
+  };
+
+  async function submitRoutePlan(customPlan) {
+    if (!selectedSong || selectedSong.id === 'builtin') return;
+    const applyBtn = routeDialog.querySelector('[data-route-apply]');
+    applyBtn.disabled = true;
+    try {
+      const r = await fetch('/api/admin/realign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: selectedSong.id, customRoutePlan: customPlan })
+      });
+      const data = await r.json();
+      if (!r.ok) throw Error(data.error || '重算失败');
+      routeDialog.close();
+      if (typeof status === 'function') status(customPlan ? '已按你确认的歌词路线开始重新生成精准扫色…' : '已恢复全自动歌词识别并开始重新对齐…');
+      if (typeof refreshLibrary === 'function') await refreshLibrary();
+    } catch (e) {
+      if (typeof status === 'function') status(e.message);
+    } finally {
+      applyBtn.disabled = false;
+    }
+  }
+
+  routeDialog.querySelector('[data-route-apply]').onclick = () => {
+    const staffOnly = draftPlan.filter(s => s.kind === 'staff').map(s => ({ kind: 'staff', page: s.page, row: s.row }));
+    submitRoutePlan(staffOnly);
+  };
+  routeDialog.querySelector('[data-route-auto]').onclick = () => submitRoutePlan(null);
+
+  routeCardBtn.onclick = () => {
+    if (!activeScoreMap || !selectedSong || selectedSong.id === 'builtin') {
+      if (typeof status === 'function') status('请先选择一首已导入曲目');
+      return;
+    }
+    const { catalog, plan } = inferCatalogAndPlan(activeScoreMap);
+    draftCatalog = catalog;
+    draftPlan = plan;
+    renderRoutePlanEditor();
+    routeDialog.showModal();
+  };
+
+  window.tjSetScoreMap = function (map) {
+    activeScoreMap = map || null;
   };
 
   window.tjLoadAnnotations = async function (song) {
