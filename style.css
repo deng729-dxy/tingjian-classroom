@@ -363,6 +363,32 @@ body.annotating-score .ann-mark:hover{transform:translate(-50%,-50%) scale(1.18)
   cursor:pointer;
 }
 .diag-actions button:hover{background:var(--accent-soft)}
+.align-hints-input{
+  width:100%;
+  margin-top:6px;
+  padding:8px 10px;
+  border:1px solid #bfd0c5;
+  border-radius:8px;
+  font:inherit;
+  font-size:12.5px;
+  line-height:1.5;
+  resize:vertical;
+  background:#fff;
+  color:var(--ink);
+}
+.hint-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.hint-chip{
+  padding:3px 8px;
+  border:1px solid #b6cec2;
+  border-radius:999px;
+  background:#f4faf7;
+  color:var(--accent-strong);
+  font-size:11px;
+  cursor:pointer;
+}
+.hint-chip:hover{background:var(--accent-soft)}
+.diag-hints-box{margin:8px 0}
+.applied-hints-summary{color:var(--accent-strong);font-weight:600}
 body.student-mode .teacher-only{display:none!important}
 
 /* Score pages & sweep */
