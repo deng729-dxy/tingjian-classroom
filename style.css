@@ -898,3 +898,19 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
   #play{min-width:0;flex:1}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* v5 修正 */
+.brand-mark{width:auto;min-width:46px;padding:0 9px;white-space:nowrap;font-size:20px}
+aside,.library-list{scrollbar-width:thin;scrollbar-color:rgba(232,220,190,.25) transparent}
+.library-list::-webkit-scrollbar{width:5px;height:5px}
+.library-list::-webkit-scrollbar-track,aside::-webkit-scrollbar-track{background:transparent}
+.library-list::-webkit-scrollbar-thumb{background:rgba(232,220,190,.25);border-radius:99px}
+#play{flex:none;white-space:nowrap}
+@media(max-width:640px){
+  .brand-mark{min-width:38px;padding:0 7px;font-size:17px}
+  #play{flex:none;min-width:96px;padding:11px 18px}
+  .header-actions{gap:6px}
+  .btn-secondary,header a{padding:6px 11px;font-size:12px}
+  aside .label{margin:8px 6px 6px}
+  .library-management{padding:7px}
+}
