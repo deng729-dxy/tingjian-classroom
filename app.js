@@ -10,7 +10,7 @@ const bufferProgress=new AudioBufferProgress(audios,$("audioBuffer"));
 const seekController=new DualTrackSeek(audios);let dragging=false,dragResume=false,previewTime=null,seekResume=false;
 let pitchCandidates=[],seekEpoch=0;
 let lastFollowLine='';
-let activeBeats=[],activeManual=null,manualEditorOpen=false;
+let activeBeats=[],activeManual=null,activeTimeline=null,manualEditorOpen=false;
 const reducedFollowMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
 let paintedCursor=null, paintedSweep=null, paintedRow='', paintedMapStatus='', sweepKey='', sweepEvents=null, sweepOrigin=0;
 function clearFollowPaint(){
@@ -21,11 +21,11 @@ function clearFollowPaint(){
 }
 function renderFollow(t){
  if(manualEditorOpen){manualEditorRender(t);return;}
- const here=ManualPath.positionAt(activeManual,t)||scorePositionAt(events,t);
+ const here=(activeTimeline&&typeof TimelineEngine!=='undefined'?TimelineEngine.positionAt(activeTimeline,t):null)||ManualPath.positionAt(activeManual,t)||scorePositionAt(events,t);
  if(!here){clearFollowPaint();return;}
- const note=here.index>=0?events[here.index]:null;
- if($('scores').dataset.mode==='melody_alignment'){
-  const message=here.source==='manual'?'人工校准路径':note?.holding?'前奏 / 间奏等待中':here.between?'乐句衔接中':'主旋律跟随 · 音符 '+(note?.text||'');
+ const note=here.source==='timeline'?null:(here.index>=0?events[here.index]:null);
+ if($('scores').dataset.mode==='melody_alignment'||$('scores').dataset.mode==='timeline'){
+  const message=here.source==='timeline'?(here.beforeStart?'前奏等待中':here.afterEnd?'演唱已结束':here.holding?'间奏等待中':'锚点同步跟随'):here.source==='manual'?'人工校准路径':note?.holding?'前奏 / 间奏等待中':here.between?'乐句衔接中':'主旋律跟随 · 音符 '+(note?.text||'');
   if(message!==paintedMapStatus||$('mapStatus').textContent!==message)$('mapStatus').textContent=paintedMapStatus=message;
  }
  const page=$('scores').querySelector(`[data-page="${here.page}"]`);
@@ -38,7 +38,7 @@ function renderFollow(t){
    paintedSweep=page.querySelector('.follow-sweep')||page.appendChild(document.createElement('div'));
    paintedSweep.className='follow-sweep';
   }
-  const rowKey=here.page+':'+here.y+':'+here.h;
+  const rowKey=here.page+':'+(here.lineIndex??'')+':'+here.y.toFixed(4)+':'+here.h.toFixed(4);
   if(rowKey!==paintedRow){
    for(const layer of [paintedCursor,paintedSweep]){
     layer.style.top=Math.max(0,here.y-.006)*100+'%';
@@ -51,19 +51,24 @@ function renderFollow(t){
   const sweep=$('followStyle').value==='sweep'&&!here.holding&&!note?.holding;
   paintedSweep.hidden=!sweep;
   if(sweep){
-   const key=here.source==='manual'?rowKey:here.index;
-   if(key!==sweepKey||sweepEvents!==events){
-    sweepOrigin=scoreSweepStart(events,here);
-    sweepKey=key;
-    sweepEvents=events;
+   if(here.source==='timeline'&&Number.isFinite(here.sweepOrigin)){
+    sweepOrigin=here.sweepOrigin;
+   }else{
+    const key=here.source==='manual'?rowKey:here.index;
+    if(key!==sweepKey||sweepEvents!==events){
+     sweepOrigin=scoreSweepStart(events,here);
+     sweepKey=key;
+     sweepEvents=events;
+    }
    }
    paintedSweep.style.transform=`translateX(${sweepOrigin*100}%) scaleX(${Math.max(0,here.x-sweepOrigin)})`;
   }
  }else clearFollowPaint();
  if(!$('follow').checked)return;
  // Preview the upcoming location without moving the current-time indicator ahead.
- const ahead=ManualPath.positionAt(activeManual,t+Number($('lookAhead').value)*Number($('speed').value))||scorePositionAt(events,t+Number($('lookAhead').value)*Number($('speed').value))||here;
- const key=ahead.page+':'+Math.round(ahead.y*100);
+ const aheadTime=t+Number($('lookAhead').value)*Number($('speed').value);
+ const ahead=(activeTimeline&&typeof TimelineEngine!=='undefined'?TimelineEngine.positionAt(activeTimeline,aheadTime):null)||ManualPath.positionAt(activeManual,aheadTime)||scorePositionAt(events,aheadTime)||here;
+ const key=ahead.page+':'+(ahead.lineIndex??Math.round(ahead.y*100));
  if(key===lastFollowLine)return;
  lastFollowLine=key;
  const nextPage=document.querySelector(`[data-page="${ahead.page}"]`);

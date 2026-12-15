@@ -61,5 +61,183 @@ function beatPulseAt(grid,time){
  return delta<.18?Math.pow(1-delta/.18,2):0;
 }
 scope.scoreBeatPulseAt=beatPulseAt;
-if(typeof module!=='undefined')module.exports={positionAt,beatPulseAt,sweepStart};
+
+// ---------- Anchor-driven Timeline Engine (piecewise linear interpolation) ----------
+function normalizeTimeline(raw){
+ if(!raw||!Array.isArray(raw.anchors))return null;
+ const defaultH=Number.isFinite(raw.defaultLineHeight)&&raw.defaultLineHeight>0?raw.defaultLineHeight:0.046;
+ const lineMap=new Map();
+ if(Array.isArray(raw.lines)){
+  for(const l of raw.lines){
+   if(Number.isInteger(l.page)&&Number.isInteger(l.lineIndex)){
+    lineMap.set(`${l.page}:${l.lineIndex}`,{
+     page:l.page,
+     lineIndex:l.lineIndex,
+     y:Number.isFinite(l.y)?l.y:null,
+     h:Number.isFinite(l.h)&&l.h>0?l.h:defaultH,
+    });
+   }
+  }
+ }
+ const anchors=raw.anchors
+  .filter(a=>a&&Number.isInteger(a.page)&&a.page>=1&&Number.isFinite(a.x)&&Number.isFinite(a.y))
+  .map((a,idx)=>{
+   const lineIndex=Number.isInteger(a.lineIndex)?a.lineIndex:0;
+   const lm=lineMap.get(`${a.page}:${lineIndex}`);
+   return {
+    id:a.id||('a-'+String(idx+1).padStart(3,'0')),
+    page:a.page,
+    lineIndex,
+    x:Math.max(0,Math.min(1,Number(a.x))),
+    y:Math.max(0,Math.min(1,Number(a.y))),
+    h:Number.isFinite(a.h)&&a.h>0?a.h:(lm?lm.h:defaultH),
+    timestamp:Number.isFinite(a.timestamp)&&a.timestamp>=0?Number(a.timestamp):null,
+    type:a.type==='sub'?'sub':'barline',
+    hold:Boolean(a.hold),
+   };
+  });
+ // Compute left-most sweep origin per (page, lineIndex)
+ const lineOrigins=new Map();
+ for(const a of anchors){
+  const key=`${a.page}:${a.lineIndex}`;
+  const prev=lineOrigins.get(key);
+  if(prev===undefined||a.x<prev)lineOrigins.set(key,a.x);
+ }
+ // Keep timed anchors in playback order (strictly non-decreasing timestamp)
+ const timed=anchors
+  .filter(a=>a.timestamp!==null)
+  .sort((a,b)=>a.timestamp-b.timestamp);
+ return {
+  version:raw.version||1,
+  songId:raw.songId||'',
+  title:raw.title||'',
+  pages:Array.isArray(raw.pages)?raw.pages.slice():[],
+  defaultLineHeight:defaultH,
+  lines:Array.from(lineMap.values()),
+  anchors,
+  timed,
+  lineOrigins,
+ };
+}
+
+function sameTimelineLine(a,b){
+ return Boolean(a&&b&&a.page===b.page&&a.lineIndex===b.lineIndex);
+}
+
+function timelinePositionAt(timeline,time){
+ if(!timeline||!Array.isArray(timeline.timed)||!timeline.timed.length||!Number.isFinite(time))return null;
+ const list=timeline.timed;
+ const first=list[0],last=list[list.length-1];
+ if(time<first.timestamp){
+  const origin=timeline.lineOrigins?.get(`${first.page}:${first.lineIndex}`)??first.x;
+  return {
+   page:first.page,lineIndex:first.lineIndex,
+   x:first.x,y:first.y,h:first.h,
+   index:0,anchorId:first.id,
+   sweepOrigin:origin,
+   holding:true,beforeStart:true,source:'timeline',
+  };
+ }
+ if(time>=last.timestamp){
+  const origin=timeline.lineOrigins?.get(`${last.page}:${last.lineIndex}`)??last.x;
+  return {
+   page:last.page,lineIndex:last.lineIndex,
+   x:last.x,y:last.y,h:last.h,
+   index:list.length-1,anchorId:last.id,
+   sweepOrigin:origin,
+   holding:true,afterEnd:true,source:'timeline',
+  };
+ }
+ // Binary search largest i where list[i].timestamp <= time
+ let lo=0,hi=list.length-1;
+ while(lo<hi){
+  const mid=(lo+hi+1)>>1;
+  if(list[mid].timestamp<=time)lo=mid;
+  else hi=mid-1;
+ }
+ const a=list[lo],b=list[lo+1];
+ const origin=timeline.lineOrigins?.get(`${a.page}:${a.lineIndex}`)??a.x;
+ if(!b||a.hold){
+  return {
+   page:a.page,lineIndex:a.lineIndex,
+   x:a.x,y:a.y,h:a.h,
+   index:lo,anchorId:a.id,
+   sweepOrigin:origin,
+   holding:Boolean(a.hold),source:'timeline',
+  };
+ }
+ const span=b.timestamp-a.timestamp;
+ // Same page, same line, moving forward -> piecewise linear interpolation
+ if(sameTimelineLine(a,b)&&b.x>=a.x&&span>1e-5){
+  const u=Math.max(0,Math.min(1,(time-a.timestamp)/span));
+  return {
+   page:a.page,lineIndex:a.lineIndex,
+   x:a.x+(b.x-a.x)*u,
+   y:a.y+(b.y-a.y)*u,
+   h:a.h+(b.h-a.h)*u,
+   index:lo,anchorId:a.id,
+   sweepOrigin:origin,
+   holding:false,source:'timeline',
+  };
+ }
+ // Cross-line, cross-page, or backward repeat jump -> discrete step (hold cleanly at A until B.timestamp)
+ return {
+  page:a.page,lineIndex:a.lineIndex,
+  x:a.x,y:a.y,h:a.h,
+  index:lo,anchorId:a.id,
+  sweepOrigin:origin,
+  holding:false,lineEnd:true,source:'timeline',
+ };
+}
+
+function timelineSegments(timeline){
+ if(!timeline||!Array.isArray(timeline.timed)||timeline.timed.length<2)return [];
+ const list=timeline.timed;
+ const segs=[];
+ for(let i=0;i<list.length-1;i++){
+  const a=list[i],b=list[i+1];
+  if(a.hold||b.timestamp<=a.timestamp)continue;
+  if(sameTimelineLine(a,b)&&b.x>a.x){
+   segs.push({
+    index:i,
+    anchorId:a.id,
+    page:a.page,
+    lineIndex:a.lineIndex,
+    x:a.x,
+    y:Math.max(0,a.y-a.h*0.1),
+    w:Math.max(0.015,b.x-a.x),
+    h:a.h,
+    followY:a.y,
+    followH:a.h,
+    start:a.timestamp,
+    end:b.timestamp,
+    type:a.type,
+    text:`锚点 ${i+1}`,
+   });
+  }else{
+   // End-of-line or repeat-boundary clickable target around A
+   segs.push({
+    index:i,
+    anchorId:a.id,
+    page:a.page,
+    lineIndex:a.lineIndex,
+    x:Math.max(0,a.x-0.012),
+    y:Math.max(0,a.y-a.h*0.1),
+    w:0.03,
+    h:a.h,
+    followY:a.y,
+    followH:a.h,
+    start:a.timestamp,
+    end:b.timestamp,
+    type:a.type,
+    text:`锚点 ${i+1}`,
+   });
+  }
+ }
+ return segs;
+}
+
+const TimelineEngine={normalize:normalizeTimeline,positionAt:timelinePositionAt,segments:timelineSegments};
+scope.TimelineEngine=TimelineEngine;
+if(typeof module!=='undefined')module.exports={positionAt,beatPulseAt,sweepStart,TimelineEngine};
 })(typeof window!=='undefined'?window:globalThis);
