@@ -711,3 +711,190 @@ input:disabled{cursor:default}
   .mixer-group{width:100%;justify-content:space-between;gap:10px}
   .mixer-item input{width:76px}
 }
+
+
+/* ==========================================================================
+   听见课堂 · 视觉主题 v5「雅墨青 · 暖纸」
+   仅覆盖视觉样式，不改动任何结构 / 选择器语义，可整段删除回退到旧样式。
+   ========================================================================== */
+:root{
+  --bg:#f5f2ea;
+  --bg-grad:radial-gradient(1200px 600px at 85% -10%,rgba(201,162,92,.12),transparent 60%),radial-gradient(900px 500px at 10% 110%,rgba(31,122,99,.08),transparent 60%),#f5f2ea;
+  --surface:#fffdf8;
+  --surface-soft:#f1ede2;
+  --sidebar-top:#0f2f29;
+  --sidebar-bottom:#16443a;
+  --ink:#1c2e29;
+  --ink-muted:#6b7a72;
+  --accent:#1e7a62;
+  --accent-strong:#135c49;
+  --accent-soft:#e2f1ea;
+  --gold:#c9a25c;
+  --gold-soft:#f6ecd8;
+  --border:#e6e0d2;
+  --shadow:0 1px 2px rgba(28,46,41,.04),0 10px 30px rgba(28,46,41,.08);
+  --shadow-lg:0 2px 6px rgba(28,46,41,.06),0 24px 60px rgba(28,46,41,.14);
+  --radius:16px;
+  --sidebar-w:268px;
+  font-family:'PingFang SC','HarmonyOS Sans SC','Microsoft YaHei UI','Microsoft YaHei',system-ui,-apple-system,sans-serif;
+}
+html{background:#f5f2ea}
+body{background:var(--bg-grad);background-attachment:fixed;min-height:100vh;letter-spacing:.01em}
+::selection{background:rgba(201,162,92,.35)}
+button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+/* ---------- Sidebar ---------- */
+aside{
+  background:
+    radial-gradient(420px 260px at 0% 0%,rgba(201,162,92,.18),transparent 70%),
+    linear-gradient(180deg,var(--sidebar-top) 0%,var(--sidebar-bottom) 100%);
+  padding:26px 16px 28px;
+  border-right:0;
+  box-shadow:4px 0 30px rgba(10,30,26,.18);
+}
+aside::after{
+  /* 细五线谱纹理 */
+  content:"";position:absolute;inset:0;pointer-events:none;opacity:.05;
+  background:repeating-linear-gradient(180deg,transparent 0 22px,#fff 22px 23px);
+  -webkit-mask:linear-gradient(180deg,#000,transparent 40%);mask:linear-gradient(180deg,#000,transparent 40%);
+}
+aside>*{position:relative;z-index:1}
+.brand{display:flex;align-items:center;gap:12px;padding:0 6px 18px;margin-bottom:16px;border-bottom:1px solid rgba(255,255,255,.08)}
+.brand-mark{
+  flex:none;display:grid;place-items:center;width:46px;height:46px;border-radius:14px;
+  font-size:24px;letter-spacing:0;font-weight:800;color:#1a3a32;
+  background:linear-gradient(145deg,#f3dfb3 0%,var(--gold) 100%);
+  box-shadow:0 6px 18px rgba(201,162,92,.35),inset 0 1px 0 rgba(255,255,255,.6);
+  font-family:'STKaiti','KaiTi','楷体',serif;
+}
+.brand small{margin:0;font-size:15px;letter-spacing:3px;color:#f4ecd9;font-weight:600}
+aside .label{font-size:11px;letter-spacing:2px;color:rgba(232,220,190,.6);margin:16px 6px 10px;font-weight:600}
+
+.import-button{
+  background:linear-gradient(135deg,#f3dfb3 0%,var(--gold) 100%);
+  color:#1a3a32;border-radius:12px;padding:12px;font-size:13.5px;font-weight:700;letter-spacing:.5px;
+  box-shadow:0 8px 22px rgba(201,162,92,.32);
+}
+.import-button:hover{background:linear-gradient(135deg,#f8e8c4 0%,#d4b06c 100%);transform:translateY(-1px);box-shadow:0 12px 26px rgba(201,162,92,.42)}
+
+.library-management{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:10px}
+.library-management button{border-color:rgba(255,255,255,.1);background:rgba(255,255,255,.05);border-radius:9px;padding:8px 6px;color:#e2ece7}
+.library-management button:hover{background:rgba(255,255,255,.12)}
+.management-modes button[aria-pressed=true]{background:var(--gold-soft);color:#3c2e12}
+
+.library-list{gap:4px}
+.song{
+  background:transparent;border:1px solid transparent;color:#dbe8e2;
+  padding:10px 12px;border-radius:12px;font-size:13.5px;line-height:1.45;
+  transition:background .18s,border-color .18s,color .18s,transform .18s;
+}
+.song:hover:not(:disabled){background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.08);color:#fff}
+.song.is-active{
+  background:linear-gradient(90deg,rgba(201,162,92,.22),rgba(201,162,92,.06));
+  border-color:rgba(201,162,92,.4);color:#fff;font-weight:600;
+  box-shadow:inset 3px 0 0 var(--gold);
+}
+.song small{color:rgba(220,232,226,.65)}
+
+/* ---------- Main ---------- */
+main{max-width:1180px;padding:22px 40px 170px}
+header.song-header{
+  position:sticky;top:0;z-index:15;
+  margin:0 -40px 22px;padding:18px 40px 16px;
+  background:linear-gradient(180deg,rgba(245,242,234,.96) 70%,rgba(245,242,234,.0));
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  border-bottom:0;
+}
+.song-heading{min-width:0;position:relative;padding-left:16px}
+.song-heading::before{content:"";position:absolute;left:0;top:4px;bottom:4px;width:4px;border-radius:4px;background:linear-gradient(180deg,var(--gold),var(--accent))}
+h1{font-size:27px;font-weight:800;letter-spacing:.5px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.header-actions{gap:8px}
+.btn-secondary,header a{
+  background:var(--surface);border:1px solid var(--border);color:var(--accent-strong);
+  border-radius:999px;padding:8px 15px;font-size:12.5px;font-weight:600;
+  box-shadow:0 1px 2px rgba(28,46,41,.05);
+  transition:transform .15s,box-shadow .15s,border-color .15s,background .15s,color .15s;
+}
+.btn-secondary:hover,header a:hover{border-color:var(--gold);background:#fffaf0;transform:translateY(-1px);box-shadow:0 6px 14px rgba(28,46,41,.08)}
+.btn-secondary.is-active,.btn-secondary[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.settings-card{border-radius:16px;padding:14px 16px;box-shadow:var(--shadow-lg);border-color:var(--border);background:var(--surface)}
+
+/* ---------- Score pages ---------- */
+.scores-stage{gap:26px}
+.page{
+  max-width:920px;border-radius:18px;border:1px solid rgba(230,224,210,.9);
+  background:#fff;box-shadow:var(--shadow);
+  transition:box-shadow .25s;
+}
+.page:hover{box-shadow:var(--shadow-lg)}
+.follow-sweep{background:linear-gradient(90deg,rgba(30,122,98,.08) 0%,rgba(30,122,98,.26) 100%);border-radius:6px}
+.follow-edge::before{width:3px;background:linear-gradient(180deg,#e2bb6e,#1e7a62);box-shadow:0 0 12px rgba(201,162,92,.55)}
+.note.music-digit.active{background-color:rgba(201,162,92,.28);box-shadow:inset 0 0 0 1.5px rgba(176,132,52,.7)}
+
+/* ---------- Notices / toolbars ---------- */
+.notice{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:0 1px 2px rgba(28,46,41,.04);color:#3d554c}
+.annotation-toolbar{border-radius:14px;background:#fffaf0;border-color:#efd9a9}
+
+/* ---------- Floating player ---------- */
+footer.player-bar{
+  left:calc(var(--sidebar-w) + 24px);right:24px;bottom:16px;
+  border-radius:22px;border:1px solid rgba(230,224,210,.9);
+  background:rgba(255,253,248,.88);
+  backdrop-filter:blur(20px) saturate(1.4);-webkit-backdrop-filter:blur(20px) saturate(1.4);
+  padding:14px 22px;gap:20px;
+  box-shadow:0 2px 6px rgba(28,46,41,.06),0 18px 50px rgba(28,46,41,.16);
+}
+#play{
+  min-width:108px;padding:13px 24px;font-size:14.5px;letter-spacing:1px;
+  background:linear-gradient(135deg,#25906f 0%,var(--accent-strong) 100%);
+  box-shadow:0 8px 20px rgba(30,122,98,.35);
+}
+#play:hover:not(:disabled){background:linear-gradient(135deg,#2aa07c 0%,#0f4f3e 100%);transform:translateY(-1px)}
+.btn-loop{background:var(--surface-soft);border-color:var(--border);padding:10px 16px}
+.btn-loop:hover{background:var(--gold-soft);border-color:var(--gold)}
+.timeline{font-variant-numeric:tabular-nums;font-size:11.5px}
+.mixer-group{gap:18px;padding-left:18px;border-left:1px solid var(--border)}
+.mixer-item{font-size:11.5px}
+.mixer-item select{border-radius:999px;padding:5px 10px;background:var(--surface)}
+.status-toast{background:var(--gold-soft);color:#6b4f1a;border-radius:10px}
+
+/* 自定义滑杆 */
+input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;height:20px}
+input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:99px;background:linear-gradient(90deg,var(--accent),var(--gold));opacity:.85}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-5.5px;border-radius:50%;background:#fff;border:2px solid var(--accent);box-shadow:0 2px 6px rgba(28,46,41,.25);transition:transform .15s}
+input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.15)}
+input[type=range]:disabled::-webkit-slider-runnable-track{background:#ddd6c6}
+input[type=range]::-moz-range-track{height:5px;border-radius:99px;background:linear-gradient(90deg,var(--accent),var(--gold))}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid var(--accent)}
+
+/* ---------- Dialogs ---------- */
+.import-dialog,.manual-editor{border:0;border-radius:22px;background:var(--surface);box-shadow:0 30px 80px rgba(10,30,26,.3)}
+.import-dialog{padding:28px 30px}
+.import-dialog::backdrop,.manual-editor::backdrop{background:rgba(12,32,28,.5);backdrop-filter:blur(6px)}
+.import-dialog h2{font-size:21px;font-weight:800}
+.drop-zone{border:2px dashed #cdb789;background:linear-gradient(180deg,#fffaf0,#fbf3e2);border-radius:16px;color:#6b5320;transition:background .2s,border-color .2s}
+.drop-zone:hover,.dragging{background:#f6ecd8;border-color:var(--gold)}
+#beginImport,.share-link-row button,.route-card-footer .route-apply-btn{background:linear-gradient(135deg,#25906f,var(--accent-strong));border-radius:999px;box-shadow:0 8px 18px rgba(30,122,98,.28)}
+.hint-chip{background:#fffaf0;border-color:#e8d4a8;color:#7a5b1c}
+.hint-chip:hover{background:var(--gold-soft)}
+
+/* ---------- Responsive ---------- */
+@media(max-width:900px){
+  :root{--sidebar-w:220px}
+  main{padding:18px 22px 220px}
+  header.song-header{margin:0 -22px 18px;padding:14px 22px}
+  footer.player-bar{left:calc(var(--sidebar-w) + 12px);right:12px;bottom:10px;padding:12px 16px;gap:12px}
+  .mixer-group{border-left:0;padding-left:0}
+}
+@media(max-width:640px){
+  aside{box-shadow:0 6px 20px rgba(10,30,26,.2)}
+  .brand-mark{width:38px;height:38px;font-size:20px;border-radius:11px}
+  .song{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.08)}
+  main{padding:12px 12px 240px}
+  header.song-header{position:static;margin:0 0 14px;padding:6px 0;background:none;backdrop-filter:none}
+  h1{font-size:22px}
+  .page{border-radius:12px}
+  footer.player-bar{left:8px;right:8px;bottom:8px;border-radius:18px;padding:12px 14px max(12px,env(safe-area-inset-bottom));gap:10px}
+  #play{min-width:0;flex:1}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
