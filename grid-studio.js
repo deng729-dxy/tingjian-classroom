@@ -8,9 +8,10 @@
     <div class="gs-root">
       <div class="gs-main">
         <div class="gs-stage-col">
+          <div class="gs-page-tabs" data-gs-pagetabs></div>
           <div class="gs-canvas-scroll" data-gs-scroll>
             <div class="gs-score-canvas" data-gs-canvas>
-              <div class="gs-stitched-images" data-gs-images></div>
+              <div class="gs-stitched-images"><img data-gs-pageimg alt="简谱页"></div>
               <div class="gs-layer gs-measures-layer" data-gs-measures></div>
               <div class="gs-layer gs-sweep-layer"><div class="gs-sweep-block" data-gs-sweep hidden></div></div>
               <div class="gs-layer gs-lines-layer" data-gs-lines></div>
@@ -57,7 +58,7 @@
                 <h3>小节网格 <small data-gs-mstats>0 个小节</small></h3>
                 <div class="gs-btn-row">
                   <button type="button" class="gs-btn danger" data-gs-delline disabled>删除选中线</button>
-                  <button type="button" class="gs-btn danger" data-gs-cleargrid>清空线条</button>
+                  <button type="button" class="gs-btn danger" data-gs-cleargrid>清空本页线条</button>
                 </div>
                 <p class="gs-hint" data-gs-selinfo>画好至少 2 条横线后自动生成全部小节格子。</p>
               </div>
@@ -145,7 +146,8 @@
   const audio = q('[data-gs-audio]');
   const scrollEl = q('[data-gs-scroll]');
   const canvasEl = q('[data-gs-canvas]');
-  const imagesEl = q('[data-gs-images]');
+  const pageTabsEl = q('[data-gs-pagetabs]');
+  const pageImgEl = q('[data-gs-pageimg]');
   const measuresEl = q('[data-gs-measures]');
   const linesEl = q('[data-gs-lines]');
   const sweepEl = q('[data-gs-sweep]');
@@ -155,12 +157,10 @@
     open: false,
     song: null,
     base: '',
-    pageNames: [],
+    pages: [], // [{ pageIndex, name, url, naturalWidth, naturalHeight, hLines, boundLines, vLines, zoom, scrollLeft, scrollTop }]
+    currentPageIndex: 0,
     step: 1,
     drawMode: 'h-line',
-    hLines: [],
-    vBounds: [],
-    vShorts: [],
     selectedLine: null,
     measures: [],
     timeline: [],
@@ -170,16 +170,103 @@
     batchNotice: null, // { kind: 'ok' | 'warn', text: string }
     nextLineId: 1,
     playing: false,
-    lastScrolledRow: -1,
+    lastScrolledKey: '',
     activeTlIdx: -1,
     zoom: 1,
     baseWidth: 880,
     panelWidth: 350,
   };
 
+  function getCurPage() {
+    return st.pages[st.currentPageIndex] || null;
+  }
+
+  function createPageObj(idx, name, url) {
+    return {
+      pageIndex: idx,
+      name: String(name || ('page-' + (idx + 1) + '.jpg')),
+      url: url || '',
+      naturalWidth: 0,
+      naturalHeight: 0,
+      hLines: [],
+      boundLines: [],
+      vLines: [],
+      zoom: 1,
+      scrollLeft: 0,
+      scrollTop: 0,
+    };
+  }
+
+  pageImgEl.addEventListener('load', () => {
+    const p = getCurPage();
+    if (p) {
+      if (pageImgEl.naturalWidth) p.naturalWidth = pageImgEl.naturalWidth;
+      if (pageImgEl.naturalHeight) p.naturalHeight = pageImgEl.naturalHeight;
+    }
+  });
+
+  function renderPageTabs() {
+    if (!pageTabsEl) return;
+    pageTabsEl.replaceChildren();
+    if (!st.pages.length) return;
+    st.pages.forEach((p, idx) => {
+      const pMs = st.measures.filter(m => m.pageIndex === idx);
+      const rangeText = pMs.length ? ` (${pMs[0].id}-${pMs[pMs.length - 1].id})` : '';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'gs-page-tab' + (idx === st.currentPageIndex ? ' active' : '');
+      btn.textContent = `第 ${idx + 1} 页${rangeText}`;
+      btn.title = p.name;
+      btn.onclick = () => switchPage(idx);
+      pageTabsEl.append(btn);
+    });
+    const info = document.createElement('span');
+    info.className = 'gs-page-info';
+    info.textContent = `第 ${st.currentPageIndex + 1} / ${st.pages.length} 页 · 共 ${st.measures.length} 小节`;
+    pageTabsEl.append(info);
+  }
+
+  function switchPage(targetIndex, opts) {
+    if (!st.pages.length) return;
+    const nextIdx = Math.max(0, Math.min(st.pages.length - 1, targetIndex));
+    const prev = getCurPage();
+    if (prev && prev.pageIndex !== nextIdx) {
+      prev.zoom = st.zoom;
+      prev.scrollLeft = scrollEl.scrollLeft;
+      prev.scrollTop = scrollEl.scrollTop;
+    }
+    st.currentPageIndex = nextIdx;
+    st.selectedLine = null;
+    hideGhosts();
+
+    const cur = getCurPage();
+    if (cur) {
+      if (pageImgEl.getAttribute('src') !== cur.url) {
+        pageImgEl.src = cur.url;
+      }
+      pageImgEl.alt = cur.name;
+      applyZoom(cur.zoom || 1);
+      if (!(opts && opts.skipScrollRestore)) {
+        const sL = cur.scrollLeft || 0, sT = cur.scrollTop || 0;
+        scrollEl.scrollLeft = sL;
+        scrollEl.scrollTop = sT;
+        requestAnimationFrame(() => {
+          if (st.currentPageIndex === nextIdx) {
+            scrollEl.scrollLeft = sL;
+            scrollEl.scrollTop = sT;
+          }
+        });
+      }
+    }
+    renderPageTabs();
+    renderAll();
+  }
+
   function applyZoom(newZoom, pivotClientX, pivotClientY) {
     const oldZoom = st.zoom;
     st.zoom = Math.max(0.5, Math.min(3.0, Math.round(newZoom * 20) / 20));
+    const cur = getCurPage();
+    if (cur) cur.zoom = st.zoom;
     const avail = Math.max(360, scrollEl.clientWidth - 48);
     if (!st.baseWidth || oldZoom === 1) st.baseWidth = Math.min(920, avail);
     const targetW = Math.round(st.baseWidth * st.zoom);
@@ -312,10 +399,10 @@
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
   }
 
-  function sortedH() { return st.hLines.slice().sort((a, b) => a.y - b.y); }
-  function sortedVB() { return st.vBounds.slice().sort((a, b) => a.x - b.x); }
-  function bandAtY(y) {
-    const hs = sortedH();
+  function sortedH(p) { const pg = p || getCurPage(); return pg ? pg.hLines.slice().sort((a, b) => a.y - b.y) : []; }
+  function sortedVB(p) { const pg = p || getCurPage(); return pg ? pg.boundLines.slice().sort((a, b) => a.x - b.x) : []; }
+  function bandAtY(y, p) {
+    const hs = sortedH(p);
     for (let r = 0; r < hs.length - 1; r++) {
       if (y >= hs[r].y && y <= hs[r + 1].y) return { row: r, top: hs[r], bottom: hs[r + 1] };
     }
@@ -323,8 +410,12 @@
   }
 
   function recomputeMeasures() {
-    const hs = sortedH(), vbs = sortedVB(), list = [];
-    if (hs.length >= 2) {
+    const list = [];
+    let id = 1;
+    for (let pIdx = 0; pIdx < st.pages.length; pIdx++) {
+      const p = st.pages[pIdx];
+      const hs = sortedH(p), vbs = sortedVB(p);
+      if (hs.length < 2) continue;
       let leftX = 0.02, rightX = 0.98;
       const inner = [];
       if (vbs.length >= 2) {
@@ -333,51 +424,54 @@
       } else if (vbs.length === 1) {
         if (vbs[0].x < 0.5) leftX = vbs[0].x; else rightX = vbs[0].x;
       }
-      let id = 1;
       for (let r = 0; r < hs.length - 1; r++) {
         const top = hs[r], bot = hs[r + 1];
         if (bot.y - top.y < 0.005) continue;
-        const shorts = st.vShorts.filter(v => v.topId === top.id && v.bottomId === bot.id).map(v => v.x);
+        const shorts = p.vLines.filter(v => v.topId === top.id && v.bottomId === bot.id).map(v => v.x);
         const rawXs = [leftX, ...inner, ...shorts, rightX].filter(x => x >= leftX - 1e-6 && x <= rightX + 1e-6).sort((a, b) => a - b);
         const xs = [];
         for (const x of rawXs) if (!xs.length || x - xs[xs.length - 1] >= 0.008) xs.push(x);
         for (let c = 0; c < xs.length - 1; c++) {
-          list.push({ id: id++, row: r, col: c, x1: r4(xs[c]), y1: r4(top.y), x2: r4(xs[c + 1]), y2: r4(bot.y) });
+          list.push({ id: id++, pageIndex: pIdx, row: r, col: c, x1: r4(xs[c]), y1: r4(top.y), x2: r4(xs[c + 1]), y2: r4(bot.y) });
         }
       }
     }
     st.measures = list;
+    renderPageTabs();
     renderAll();
   }
 
   function renderAll() {
+    const curPage = getCurPage();
     linesEl.replaceChildren();
-    const hs = sortedH(), hMap = new Map(hs.map(h => [h.id, h]));
-    for (const h of hs) {
-      const el = document.createElement('div');
-      el.className = 'gs-line h-line' + (st.selectedLine?.kind === 'h' && st.selectedLine.id === h.id ? ' is-selected' : '');
-      el.style.top = (h.y * 100) + '%';
-      bindLine(el, 'h', h.id);
-      linesEl.append(el);
-    }
-    for (const vb of sortedVB()) {
-      const el = document.createElement('div');
-      el.className = 'gs-line v-bound' + (st.selectedLine?.kind === 'vb' && st.selectedLine.id === vb.id ? ' is-selected' : '');
-      el.style.left = (vb.x * 100) + '%';
-      bindLine(el, 'vb', vb.id);
-      linesEl.append(el);
-    }
-    for (const vs of st.vShorts) {
-      const t = hMap.get(vs.topId), b = hMap.get(vs.bottomId);
-      if (!t || !b) continue;
-      const y1 = Math.min(t.y, b.y), y2 = Math.max(t.y, b.y);
-      const el = document.createElement('div');
-      el.className = 'gs-line v-short' + (st.selectedLine?.kind === 'vs' && st.selectedLine.id === vs.id ? ' is-selected' : '');
-      el.style.left = (vs.x * 100) + '%';
-      el.style.top = (y1 * 100) + '%';
-      el.style.height = ((y2 - y1) * 100) + '%';
-      bindLine(el, 'vs', vs.id);
-      linesEl.append(el);
+    if (curPage) {
+      const hs = sortedH(curPage), hMap = new Map(hs.map(h => [h.id, h]));
+      for (const h of hs) {
+        const el = document.createElement('div');
+        el.className = 'gs-line h-line' + (st.selectedLine?.kind === 'h' && st.selectedLine.id === h.id ? ' is-selected' : '');
+        el.style.top = (h.y * 100) + '%';
+        bindLine(el, 'h', h.id);
+        linesEl.append(el);
+      }
+      for (const vb of sortedVB(curPage)) {
+        const el = document.createElement('div');
+        el.className = 'gs-line v-bound' + (st.selectedLine?.kind === 'vb' && st.selectedLine.id === vb.id ? ' is-selected' : '');
+        el.style.left = (vb.x * 100) + '%';
+        bindLine(el, 'vb', vb.id);
+        linesEl.append(el);
+      }
+      for (const vs of curPage.vLines) {
+        const t = hMap.get(vs.topId), b = hMap.get(vs.bottomId);
+        if (!t || !b) continue;
+        const y1 = Math.min(t.y, b.y), y2 = Math.max(t.y, b.y);
+        const el = document.createElement('div');
+        el.className = 'gs-line v-short' + (st.selectedLine?.kind === 'vs' && st.selectedLine.id === vs.id ? ' is-selected' : '');
+        el.style.left = (vs.x * 100) + '%';
+        el.style.top = (y1 * 100) + '%';
+        el.style.height = ((y2 - y1) * 100) + '%';
+        bindLine(el, 'vs', vs.id);
+        linesEl.append(el);
+      }
     }
 
     measuresEl.replaceChildren();
@@ -386,7 +480,8 @@
       if (!seqMap.has(item.measureId)) seqMap.set(item.measureId, []);
       seqMap.get(item.measureId).push(item.seq);
     });
-    for (const m of st.measures) {
+    const pageMeasures = st.measures.filter(m => m.pageIndex === st.currentPageIndex);
+    for (const m of pageMeasures) {
       const box = document.createElement('div');
       const seqs = seqMap.get(m.id) || [];
       const isBatch = st.batchPending && st.batchPending.measureId === m.id;
@@ -412,12 +507,15 @@
       measuresEl.append(box);
     }
 
-    q('[data-gs-linestats]').textContent = `${st.hLines.length} 横 / ${st.vBounds.length} 边界 / ${st.vShorts.length} 短竖`;
-    q('[data-gs-mstats]').textContent = `${st.measures.length} 个小节`;
+    const hCnt = curPage ? curPage.hLines.length : 0;
+    const vbCnt = curPage ? curPage.boundLines.length : 0;
+    const vsCnt = curPage ? curPage.vLines.length : 0;
+    q('[data-gs-linestats]').textContent = `本页 ${hCnt} 横 / ${vbCnt} 边界 / ${vsCnt} 短竖`;
+    q('[data-gs-mstats]').textContent = `全曲 ${st.measures.length} 小节（本页 ${pageMeasures.length}）`;
     q('[data-gs-delline]').disabled = !st.selectedLine;
     q('[data-gs-selinfo]').textContent = st.selectedLine
       ? (st.selectedLine.kind === 'h' ? '已选中横线：W/S 上下微调，Delete 删除' : '已选中竖线：A/D 左右微调，Delete 删除')
-      : (st.measures.length ? `已自动生成 ${st.measures.length} 个小节格子。` : '画好至少 2 条横线后自动生成全部小节格子。');
+      : (pageMeasures.length ? `第 ${st.currentPageIndex + 1} 页已生成 ${pageMeasures.length} 个小节（全局 ${pageMeasures[0].id}~${pageMeasures[pageMeasures.length - 1].id}）。` : `第 ${st.currentPageIndex + 1} 页画好至少 2 条横线后自动生成本页小节格子。`);
     renderTimelineList();
   }
 
@@ -426,24 +524,26 @@
     el.oncontextmenu = e => { if (st.step !== 1) return; e.preventDefault(); e.stopPropagation(); deleteLine(kind, id); };
   }
   function deleteLine(kind, id) {
-    if (kind === 'h') { st.hLines = st.hLines.filter(x => x.id !== id); st.vShorts = st.vShorts.filter(v => v.topId !== id && v.bottomId !== id); }
-    else if (kind === 'vb') st.vBounds = st.vBounds.filter(x => x.id !== id);
-    else if (kind === 'vs') st.vShorts = st.vShorts.filter(x => x.id !== id);
+    const p = getCurPage();
+    if (!p) return;
+    if (kind === 'h') { p.hLines = p.hLines.filter(x => x.id !== id); p.vLines = p.vLines.filter(v => v.topId !== id && v.bottomId !== id); }
+    else if (kind === 'vb') p.boundLines = p.boundLines.filter(x => x.id !== id);
+    else if (kind === 'vs') p.vLines = p.vLines.filter(x => x.id !== id);
     if (st.selectedLine?.kind === kind && st.selectedLine?.id === id) st.selectedLine = null;
     recomputeMeasures();
-    setStatus('已删除线条');
+    setStatus(`已删除第 ${st.currentPageIndex + 1} 页线条`);
   }
   function nudgeLine(delta) {
-    const sel = st.selectedLine;
-    if (!sel) return;
-    if (sel.kind === 'h') { const h = st.hLines.find(x => x.id === sel.id); if (h) { h.y = r4(clamp(h.y + delta)); recomputeMeasures(); } }
-    else if (sel.kind === 'vb') { const v = st.vBounds.find(x => x.id === sel.id); if (v) { v.x = r4(clamp(v.x + delta)); recomputeMeasures(); } }
-    else if (sel.kind === 'vs') { const v = st.vShorts.find(x => x.id === sel.id); if (v) { v.x = r4(clamp(v.x + delta)); recomputeMeasures(); } }
+    const sel = st.selectedLine, p = getCurPage();
+    if (!sel || !p) return;
+    if (sel.kind === 'h') { const h = p.hLines.find(x => x.id === sel.id); if (h) { h.y = r4(clamp(h.y + delta)); recomputeMeasures(); } }
+    else if (sel.kind === 'vb') { const v = p.boundLines.find(x => x.id === sel.id); if (v) { v.x = r4(clamp(v.x + delta)); recomputeMeasures(); } }
+    else if (sel.kind === 'vs') { const v = p.vLines.find(x => x.id === sel.id); if (v) { v.x = r4(clamp(v.x + delta)); recomputeMeasures(); } }
   }
 
   function hideGhosts() { gh.style.display = gvb.style.display = gvs.style.display = 'none'; }
   canvasEl.addEventListener('pointermove', e => {
-    if (st.step !== 1 || st.drawMode === 'select') { hideGhosts(); return; }
+    if (st.step !== 1 || st.drawMode === 'select' || !getCurPage()) { hideGhosts(); return; }
     const rect = canvasEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const x = clamp((e.clientX - rect.left) / rect.width), y = clamp((e.clientY - rect.top) / rect.height);
@@ -458,20 +558,22 @@
   canvasEl.addEventListener('pointerleave', hideGhosts);
   canvasEl.addEventListener('click', e => {
     if (st.step !== 1) return;
+    const p = getCurPage();
+    if (!p) return;
     if (st.drawMode === 'select') { st.selectedLine = null; renderAll(); return; }
     const rect = canvasEl.getBoundingClientRect();
     const x = r4(clamp((e.clientX - rect.left) / rect.width)), y = r4(clamp((e.clientY - rect.top) / rect.height));
     if (st.drawMode === 'h-line') {
-      const id = 'h-' + (st.nextLineId++); st.hLines.push({ id, y }); st.selectedLine = { kind: 'h', id }; recomputeMeasures();
-      setStatus(`已画横线（共 ${st.measures.length} 小节）`);
+      const id = 'h-' + (st.nextLineId++); p.hLines.push({ id, y }); st.selectedLine = { kind: 'h', id }; recomputeMeasures();
+      setStatus(`第 ${st.currentPageIndex + 1} 页已画横线（全曲共 ${st.measures.length} 小节）`);
     } else if (st.drawMode === 'v-bound') {
-      const id = 'vb-' + (st.nextLineId++); st.vBounds.push({ id, x }); st.selectedLine = { kind: 'vb', id }; recomputeMeasures();
-      setStatus(`已画边界竖线（共 ${st.measures.length} 小节）`);
+      const id = 'vb-' + (st.nextLineId++); p.boundLines.push({ id, x }); st.selectedLine = { kind: 'vb', id }; recomputeMeasures();
+      setStatus(`第 ${st.currentPageIndex + 1} 页已画边界竖线（全曲共 ${st.measures.length} 小节）`);
     } else if (st.drawMode === 'v-short') {
-      const b = bandAtY(y);
+      const b = bandAtY(y, p);
       if (!b) { setStatus('请先画该行的上下两条横线，再画行内小节短竖线'); return; }
-      const id = 'vs-' + (st.nextLineId++); st.vShorts.push({ id, topId: b.top.id, bottomId: b.bottom.id, x }); st.selectedLine = { kind: 'vs', id }; recomputeMeasures();
-      setStatus(`已在第 ${b.row + 1} 行添加小节短竖线（共 ${st.measures.length} 小节）`);
+      const id = 'vs-' + (st.nextLineId++); p.vLines.push({ id, topId: b.top.id, bottomId: b.bottom.id, x }); st.selectedLine = { kind: 'vs', id }; recomputeMeasures();
+      setStatus(`第 ${st.currentPageIndex + 1} 页第 ${b.row + 1} 行已添加短竖线（全曲共 ${st.measures.length} 小节）`);
     }
   });
 
@@ -603,6 +705,10 @@
       textEl.textContent = `第${it.measureId}小节 | ${fmt(it.startTime)} → ${endStr} ${durStr}`;
       textEl.title = '点击可跳转到该小节起点试听；双击可微调时间数值';
       textEl.onclick = () => {
+        const targetM = st.measures.find(x => x.id === it.measureId);
+        if (targetM && targetM.pageIndex !== st.currentPageIndex) {
+          switchPage(targetM.pageIndex);
+        }
         if (Number.isFinite(audio.duration)) {
           audio.currentTime = Math.min(audio.duration, Math.max(0, it.startTime));
           q('[data-gs-seek]').value = audio.currentTime;
@@ -635,9 +741,14 @@
 
   function renderPreview(t) {
     if (st.step !== 3 || !st.timeline.length) { sweepEl.hidden = true; return; }
-    const norm = GridSweepEngine.normalize({ measures: st.measures, timeline: st.timeline });
+    const norm = GridSweepEngine.normalize({ version: 2, coordinateMode: 'per_page_normalized_0_1', pages: st.pages, measures: st.measures, timeline: st.timeline });
     const cur = GridSweepEngine.stateAt(norm, t, audio.duration);
     if (!cur) { sweepEl.hidden = true; q('[data-gs-now]').textContent = '当前播放小节：—'; return; }
+    const targetPage = Number.isInteger(cur.pageIndex) ? cur.pageIndex : 0;
+    if (targetPage !== st.currentPageIndex && targetPage >= 0 && targetPage < st.pages.length) {
+      st.lastScrolledKey = '';
+      switchPage(targetPage, { skipScrollRestore: true });
+    }
     sweepEl.style.left = (cur.x1 * 100) + '%';
     sweepEl.style.top = (cur.y1 * 100) + '%';
     sweepEl.style.height = ((cur.y2 - cur.y1) * 100) + '%';
@@ -645,10 +756,11 @@
     sweepEl.hidden = false;
     if (cur.index !== st.activeTlIdx) {
       st.activeTlIdx = cur.index;
-      q('[data-gs-now]').textContent = `当前播放：#${cur.seq} · 小节 ${cur.measureId}（第 ${cur.row + 1} 行，${fmt(cur.startTime)}—${fmt(cur.endTime)}）`;
+      q('[data-gs-now]').textContent = `当前播放：#${cur.seq} · 第 ${targetPage + 1} 页小节 ${cur.measureId}（第 ${cur.row + 1} 行，${fmt(cur.startTime)}—${fmt(cur.endTime)}）`;
     }
-    if (cur.row !== st.lastScrolledRow) {
-      st.lastScrolledRow = cur.row;
+    const rowKey = `${targetPage}:${cur.row}`;
+    if (rowKey !== st.lastScrolledKey) {
+      st.lastScrolledKey = rowKey;
       const h = canvasEl.clientHeight;
       if (h > 0) scrollEl.scrollTo({ top: Math.max(0, canvasEl.offsetTop + cur.y1 * h - scrollEl.clientHeight * 0.30), behavior: 'smooth' });
     }
@@ -658,7 +770,15 @@
     if (st.open && audio.src && Number.isFinite(audio.duration) && audio.duration > 0) {
       const t = audio.currentTime || 0;
       if (st.playing) { q('[data-gs-seek]').value = t; q('[data-gs-clock]').textContent = `${fmt(t)} / ${fmt(audio.duration)}`; }
-      if (st.step === 3) renderPreview(t);
+      if (st.step === 3) {
+        renderPreview(t);
+      } else if (st.step === 2 && st.playing && !st.batchPending && st.timeline.length && st.pages.length > 1) {
+        const norm = GridSweepEngine.normalize({ version: 2, coordinateMode: 'per_page_normalized_0_1', pages: st.pages, measures: st.measures, timeline: st.timeline });
+        const cur = GridSweepEngine.stateAt(norm, t, audio.duration);
+        if (cur && Number.isInteger(cur.pageIndex) && cur.pageIndex !== st.currentPageIndex && cur.pageIndex >= 0 && cur.pageIndex < st.pages.length) {
+          switchPage(cur.pageIndex, { skipScrollRestore: true });
+        }
+      }
     }
     requestAnimationFrame(raf);
   }
@@ -671,7 +791,7 @@
     dialog.querySelectorAll('[data-gs-pane]').forEach(p => { p.hidden = Number(p.dataset.gsPane) !== n; });
     if (n !== 1) { hideGhosts(); st.selectedLine = null; }
     if (n !== 2) st.batchPending = null;
-    if (n === 3) { st.lastScrolledRow = -1; st.activeTlIdx = -1; renderPreview(audio.currentTime || 0); }
+    if (n === 3) { st.lastScrolledKey = ''; st.activeTlIdx = -1; renderPreview(audio.currentTime || 0); }
     else sweepEl.hidden = true;
     renderAll();
   }
@@ -687,8 +807,11 @@
 
   q('[data-gs-delline]').onclick = () => { if (st.selectedLine) deleteLine(st.selectedLine.kind, st.selectedLine.id); };
   q('[data-gs-cleargrid]').onclick = () => {
-    if (!window.confirm('确认清空全部线条？')) return;
-    st.hLines = []; st.vBounds = []; st.vShorts = []; st.selectedLine = null; recomputeMeasures();
+    const p = getCurPage();
+    if (!p) return;
+    if (!window.confirm(`确认清空第 ${st.currentPageIndex + 1} 页的全部线条？（不会影响其他页）`)) return;
+    p.hLines = []; p.boundLines = []; p.vLines = []; st.selectedLine = null; recomputeMeasures();
+    setStatus(`已清空第 ${st.currentPageIndex + 1} 页线条`);
   };
   q('[data-gs-batch]').onchange = e => {
     st.batchMode = e.target.checked;
@@ -719,7 +842,11 @@
   };
   q('[data-gs-fromstart]').onclick = () => {
     const firstT = st.timeline.length ? Math.max(0, st.timeline[0].startTime - 0.5) : 0;
-    audio.currentTime = firstT; st.lastScrolledRow = -1; audio.play().catch(() => {});
+    if (st.timeline.length) {
+      const firstM = st.measures.find(x => x.id === st.timeline[0].measureId);
+      if (firstM && firstM.pageIndex !== st.currentPageIndex) switchPage(firstM.pageIndex, { skipScrollRestore: true });
+    }
+    audio.currentTime = firstT; st.lastScrolledKey = ''; audio.play().catch(() => {});
   };
 
   audio.preservesPitch = true;
@@ -753,31 +880,84 @@
 
   function buildPayload() {
     return {
-      version: 1,
-      coordinateMode: 'stitched_normalized_0_1',
-      images: st.pageNames,
-      grid: { hLines: sortedH(), vBounds: sortedVB(), vShorts: st.vShorts.slice() },
+      version: 2,
+      coordinateMode: 'per_page_normalized_0_1',
+      images: st.pages.map(p => p.name),
+      pages: st.pages.map((p, idx) => ({
+        pageIndex: idx,
+        name: p.name,
+        naturalWidth: p.naturalWidth || 0,
+        naturalHeight: p.naturalHeight || 0,
+        hLines: sortedH(p),
+        boundLines: sortedVB(p),
+        vLines: p.vLines.slice(),
+      })),
       measures: st.measures,
       timeline: st.timeline,
     };
+  }
+
+  function applyLoadedGridData(data) {
+    let maxId = st.nextLineId;
+    const trackId = raw => {
+      const m = String(raw || '').match(/(\d+)$/);
+      if (m) maxId = Math.max(maxId, Number(m[1]) + 1);
+    };
+    st.pages.forEach(p => { p.hLines = []; p.boundLines = []; p.vLines = []; });
+
+    if (Array.isArray(data.pages) && data.pages.length) {
+      data.pages.forEach((pg, idx) => {
+        const target = st.pages[idx];
+        if (!target) return;
+        target.hLines = (pg.hLines || []).map(h => { const id = h.id || ('h-' + maxId++); trackId(id); return { id, y: Number(h.y) }; });
+        const rawBounds = Array.isArray(pg.boundLines) ? pg.boundLines : (pg.vBounds || []);
+        target.boundLines = rawBounds.map(v => { const id = v.id || ('vb-' + maxId++); trackId(id); return { id, x: Number(v.x) }; });
+        const rawShorts = Array.isArray(pg.vLines) ? pg.vLines : (pg.vShorts || []);
+        target.vLines = rawShorts.map(v => { const id = v.id || ('vs-' + maxId++); trackId(id); return { id, topId: v.topId, bottomId: v.bottomId, x: Number(v.x) }; });
+      });
+      st.nextLineId = maxId;
+      recomputeMeasures();
+      if (!st.measures.length && Array.isArray(data.measures) && data.measures.length) {
+        st.measures = data.measures.map((m, i) => ({
+          id: Number(m.id) || (i + 1),
+          pageIndex: Number.isInteger(Number(m.pageIndex)) ? Number(m.pageIndex) : 0,
+          row: Number(m.row) || 0, col: Number(m.col) || 0,
+          x1: Number(m.x1), y1: Number(m.y1), x2: Number(m.x2), y2: Number(m.y2),
+        }));
+      }
+    } else if (data.grid && Array.isArray(data.grid.hLines)) {
+      const p0 = st.pages[0];
+      if (p0) {
+        p0.hLines = data.grid.hLines.map(h => { const id = h.id || ('h-' + maxId++); trackId(id); return { id, y: Number(h.y) }; });
+        p0.boundLines = (data.grid.vBounds || []).map(v => { const id = v.id || ('vb-' + maxId++); trackId(id); return { id, x: Number(v.x) }; });
+        p0.vLines = (data.grid.vShorts || []).map(v => { const id = v.id || ('vs-' + maxId++); trackId(id); return { id, topId: v.topId, bottomId: v.bottomId, x: Number(v.x) }; });
+      }
+      st.nextLineId = maxId;
+      recomputeMeasures();
+    } else if (Array.isArray(data.measures)) {
+      st.measures = data.measures.map((m, i) => ({
+        id: Number(m.id) || (i + 1),
+        pageIndex: Number.isInteger(Number(m.pageIndex)) ? Number(m.pageIndex) : 0,
+        row: Number(m.row) || 0, col: Number(m.col) || 0,
+        x1: Number(m.x1), y1: Number(m.y1), x2: Number(m.x2), y2: Number(m.y2),
+      }));
+    }
+    st.timeline = Array.isArray(data.timeline) ? data.timeline.map((t, i) => ({
+      seq: i + 1,
+      measureId: Number(t.measureId),
+      startTime: Number(t.startTime),
+      endTime: t.endTime == null ? null : Number(t.endTime),
+    })) : [];
+    syncEnds();
   }
 
   async function importJsonFile(file) {
     if (!file) return;
     try {
       const data = JSON.parse(await file.text());
-      if (data.grid && Array.isArray(data.grid.hLines)) {
-        st.hLines = data.grid.hLines.map(h => ({ id: h.id || ('h-' + st.nextLineId++), y: Number(h.y) }));
-        st.vBounds = (data.grid.vBounds || []).map(v => ({ id: v.id || ('vb-' + st.nextLineId++), x: Number(v.x) }));
-        st.vShorts = (data.grid.vShorts || []).map(v => ({ id: v.id || ('vs-' + st.nextLineId++), topId: v.topId, bottomId: v.bottomId, x: Number(v.x) }));
-        recomputeMeasures();
-      } else if (Array.isArray(data.measures)) {
-        st.hLines = []; st.vBounds = []; st.vShorts = [];
-        st.measures = data.measures.map((m, i) => ({ id: Number(m.id) || (i + 1), row: Number(m.row) || 0, col: Number(m.col) || 0, x1: Number(m.x1), y1: Number(m.y1), x2: Number(m.x2), y2: Number(m.y2) }));
-      }
-      st.timeline = Array.isArray(data.timeline) ? data.timeline.map((t, i) => ({ seq: i + 1, measureId: Number(t.measureId), startTime: Number(t.startTime), endTime: t.endTime == null ? null : Number(t.endTime) })) : [];
-      syncEnds();
+      applyLoadedGridData(data);
       st.undoStack = [];
+      renderPageTabs();
       renderAll();
       setStatus(`已导入 JSON（${st.measures.length} 小节 / ${st.timeline.length} 条时间）`);
     } catch (e) { setStatus('导入 JSON 失败：' + e.message); }
@@ -864,50 +1044,36 @@
     st.song = song;
     st.base = song.base || `library/${song.id}/`;
     q('[data-gs-title]').textContent = '制作跟谱 · ' + song.title;
-    st.hLines = []; st.vBounds = []; st.vShorts = []; st.measures = []; st.timeline = []; st.undoStack = [];
+    st.pages = []; st.currentPageIndex = 0; st.measures = []; st.timeline = []; st.undoStack = [];
     st.selectedLine = null; st.batchPending = null; st.batchNotice = null; st.batchMode = false; q('[data-gs-batch]').checked = false;
+    st.lastScrolledKey = '';
 
     // Fetch existing grid-timeline.json and score-map.json for page list
     let existing = null, smap = null;
     try { const r = await fetch(st.base + 'grid-timeline.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) existing = await r.json(); } catch {}
     try { const r = await fetch(st.base + 'score-map.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) smap = await r.json(); } catch {}
-    const pages = (existing?.images?.length ? existing.images : null)
+    const pageNames = (existing?.images?.length ? existing.images : null)
       || (smap?.pages?.length ? smap.pages : null)
       || (song.id === 'builtin' ? ['score-1.jpg', 'score-2.jpg'] : ['page-1.jpg']);
-    st.pageNames = pages;
-
-    imagesEl.replaceChildren();
-    pages.forEach(name => {
-      const img = document.createElement('img');
-      img.src = st.base + name + (song.mediaRevision ? '?v=' + encodeURIComponent(song.mediaRevision) : '');
-      img.alt = name;
-      imagesEl.append(img);
-    });
+    const revSuffix = song.mediaRevision ? '?v=' + encodeURIComponent(song.mediaRevision) : '';
+    st.pages = pageNames.map((name, idx) => createPageObj(idx, name, st.base + name + revSuffix));
 
     q('[data-gs-track]').value = 'vocals';
-    audio.src = st.base + 'vocals.m4a' + (song.mediaRevision ? '?v=' + encodeURIComponent(song.mediaRevision) : '');
+    audio.src = st.base + 'vocals.m4a' + revSuffix;
     audio.load();
 
     if (existing) {
-      if (existing.grid && Array.isArray(existing.grid.hLines)) {
-        st.hLines = existing.grid.hLines.map(h => ({ id: h.id || ('h-' + st.nextLineId++), y: Number(h.y) }));
-        st.vBounds = (existing.grid.vBounds || []).map(v => ({ id: v.id || ('vb-' + st.nextLineId++), x: Number(v.x) }));
-        st.vShorts = (existing.grid.vShorts || []).map(v => ({ id: v.id || ('vs-' + st.nextLineId++), topId: v.topId, bottomId: v.bottomId, x: Number(v.x) }));
-        recomputeMeasures();
-      } else if (Array.isArray(existing.measures)) {
-        st.measures = existing.measures.slice();
-      }
-      st.timeline = Array.isArray(existing.timeline) ? existing.timeline.slice() : [];
-      syncEnds();
-      setStatus(`已载入现有网格跟谱（${st.measures.length} 小节 / ${st.timeline.length} 条时间）`);
+      applyLoadedGridData(existing);
+      setStatus(`已载入现有网格跟谱（共 ${st.pages.length} 页 / ${st.measures.length} 小节 / ${st.timeline.length} 条时间）`);
     } else {
-      setStatus('已载入原谱与导唱，请按步骤 1 → 2 → 3 切分小节并标记时间（也可直接导入 studio.html 导出的 JSON）');
+      setStatus(`已载入 ${st.pages.length} 页原谱与导唱，可切换顶部页码独立画线切分小节`);
     }
 
     st.open = true;
     st.zoom = 1;
     panelEl.style.width = st.panelWidth + 'px';
     dialog.showModal();
+    switchPage(0);
     requestAnimationFrame(() => {
       st.baseWidth = Math.min(920, Math.max(360, scrollEl.clientWidth - 48));
       applyZoom(1);
