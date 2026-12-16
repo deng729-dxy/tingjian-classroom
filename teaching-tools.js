@@ -404,7 +404,7 @@
 
   window.tjSyncTeacherTools = function (isOwner) {
     annotateBtn.hidden = !isOwner;
-    routeCardBtn.hidden = !isOwner;
+    routeCardBtn.hidden = true;
     if (!isOwner) setAnnotateMode(false);
   };
 

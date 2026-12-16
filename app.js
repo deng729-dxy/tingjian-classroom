@@ -10,17 +10,55 @@ const bufferProgress=new AudioBufferProgress(audios,$("audioBuffer"));
 const seekController=new DualTrackSeek(audios);let dragging=false,dragResume=false,previewTime=null,seekResume=false;
 let pitchCandidates=[],seekEpoch=0;
 let lastFollowLine='';
-let activeBeats=[],activeManual=null,activeTimeline=null,manualEditorOpen=false;
+let activeBeats=[],activeManual=null,activeTimeline=null,activeGrid=null,manualEditorOpen=false;
 const reducedFollowMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
-let paintedCursor=null, paintedSweep=null, paintedRow='', paintedMapStatus='', sweepKey='', sweepEvents=null, sweepOrigin=0;
+let paintedCursor=null, paintedSweep=null, paintedRow='', paintedMapStatus='', sweepKey='', sweepEvents=null, sweepOrigin=0, lastGridRow=-1;
 function clearFollowPaint(){
  if(paintedCursor)paintedCursor.hidden=true;
  if(paintedSweep)paintedSweep.hidden=true;
+ const gs=$('scores')?.querySelector('.grid-sweep-block');
+ if(gs)gs.hidden=true;
  paintedCursor=paintedSweep=null;
  paintedRow='';
 }
 function renderFollow(t){
- if(manualEditorOpen){manualEditorRender(t);return;}
+ if(manualEditorOpen&&typeof manualEditorRender==='function'){manualEditorRender(t);return;}
+ if(activeGrid&&typeof GridSweepEngine!=='undefined'){
+  const stage=$('scores').querySelector('.grid-score-stage');
+  const sweepEl=stage?.querySelector('.grid-sweep-block');
+  if(!stage||!sweepEl)return;
+  const cur=GridSweepEngine.stateAt(activeGrid,t,duration);
+  if(!cur||!$('showBar').checked){
+   sweepEl.hidden=true;
+   return;
+  }
+  const isLine=$('followStyle').value==='line';
+  sweepEl.classList.toggle('is-line-only',isLine);
+  sweepEl.style.top=(cur.y1*100)+'%';
+  sweepEl.style.height=((cur.y2-cur.y1)*100)+'%';
+  if(isLine){
+   sweepEl.style.left=(cur.x*100)+'%';
+   sweepEl.style.width='0px';
+  }else{
+   sweepEl.style.left=(cur.x1*100)+'%';
+   sweepEl.style.width=(cur.width*100)+'%';
+  }
+  sweepEl.hidden=false;
+  if(!$('follow').checked)return;
+  const aheadTime=t+Number($('lookAhead').value)*Number($('speed').value);
+  const ahead=GridSweepEngine.stateAt(activeGrid,aheadTime,duration)||cur;
+  if(ahead.row!==lastGridRow){
+   lastGridRow=ahead.row;
+   const y=stage.getBoundingClientRect().top+ahead.y1*stage.clientHeight;
+   const zoomed=typeof window.tjIsZoomFollow==='function'&&window.tjIsZoomFollow();
+   if(zoomed){
+    window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.40),behavior:'smooth'});
+   }else if(y>innerHeight-document.querySelector('footer').offsetHeight-90||y<100){
+    window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.30),behavior:'smooth'});
+   }
+  }
+  return;
+ }
  const here=(activeTimeline&&typeof TimelineEngine!=='undefined'?TimelineEngine.positionAt(activeTimeline,t):null)||ManualPath.positionAt(activeManual,t)||scorePositionAt(events,t);
  if(!here){clearFollowPaint();return;}
  const note=here.source==='timeline'?null:(here.index>=0?events[here.index]:null);
@@ -81,8 +119,8 @@ function renderFollow(t){
   window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.32),behavior:'smooth'});
  }
 }
-$('follow').onchange=()=>{lastFollowLine='';renderFollow(audios[0].currentTime||0)};
-$('lookAhead').onchange=()=>{lastFollowLine='';renderFollow(audios[0].currentTime||0)};
+$('follow').onchange=()=>{lastFollowLine='';lastGridRow=-1;renderFollow(audios[0].currentTime||0)};
+$('lookAhead').onchange=()=>{lastFollowLine='';lastGridRow=-1;renderFollow(audios[0].currentTime||0)};
 $('showBar').onchange=$('followStyle').onchange=()=>renderFollow(audios[0].currentTime||0);
 let statusHideTimer=null;
 const status=t=>{
