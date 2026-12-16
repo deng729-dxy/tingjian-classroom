@@ -73,8 +73,9 @@
                 <h3>标注模式 <small data-gs-tlstats>0 条记录</small></h3>
                 <label class="gs-batch-toggle">
                   <input type="checkbox" data-gs-batch>
-                  <span>开启「批量自动标注」（点起点格 → 点终点格均分时间）</span>
+                  <span>开启「批量自动标注」（两步：点起点格 → 点终点格）</span>
                 </label>
+                <div class="gs-batch-banner" data-gs-batchbanner hidden></div>
                 <p class="gs-hint" data-gs-markhint>当前为<strong>手动逐格标注</strong>：播放音频时点击对应小节即记录起点（同一小节可重复点击以支持反复/跳房子）。</p>
                 <div class="gs-btn-row" style="margin-top:8px">
                   <button type="button" class="gs-btn teal" data-gs-lastend disabled>记录末尾结束时间</button>
@@ -83,8 +84,8 @@
                 </div>
               </div>
 
-              <div class="gs-card">
-                <h3>播放序列 <small>结束时间自动衔接下一条</small></h3>
+              <div class="gs-card" style="flex:1;min-height:0;display:flex;flex-direction:column">
+                <h3>播放序列 <small>核对每小节起止与耗时</small></h3>
                 <div class="gs-list" data-gs-tllist></div>
               </div>
             </div>
@@ -166,6 +167,7 @@
     undoStack: [],
     batchMode: false,
     batchPending: null,
+    batchNotice: null, // { kind: 'ok' | 'warn', text: string }
     nextLineId: 1,
     playing: false,
     lastScrolledRow: -1,
@@ -473,6 +475,30 @@
     }
   });
 
+  function updateBatchBanner() {
+    const banner = q('[data-gs-batchbanner]');
+    if (!banner) return;
+    if (!st.batchMode) {
+      banner.hidden = true;
+      banner.className = 'gs-batch-banner';
+      banner.textContent = '';
+      return;
+    }
+    banner.hidden = false;
+    if (st.batchPending) {
+      banner.className = 'gs-batch-banner is-step2';
+      banner.textContent = `【批量第 2 步】已锁定起点：第 ${st.batchPending.measureId} 小节 (${fmt(st.batchPending.startTime)})，请播放或拖动进度条到终点小节刚响起时再点击终点（按 Esc 取消）`;
+      return;
+    }
+    if (st.batchNotice) {
+      banner.className = 'gs-batch-banner ' + (st.batchNotice.kind === 'warn' ? 'is-warn' : 'is-ok');
+      banner.textContent = st.batchNotice.text + ' · 继续点击下一个起点小节可开始新一轮批量标注';
+      return;
+    }
+    banner.className = 'gs-batch-banner is-step1';
+    banner.textContent = '【批量第 1 步】请在起点小节刚响起时点击它';
+  }
+
   function pushUndo() { st.undoStack.push(JSON.parse(JSON.stringify(st.timeline))); if (st.undoStack.length > 60) st.undoStack.shift(); }
   function syncEnds() {
     st.timeline.forEach((it, i) => {
@@ -487,32 +513,71 @@
       st.timeline.push({ seq: st.timeline.length + 1, measureId: m.id, startTime: t, endTime: null });
       syncEnds();
       renderAll();
-      setStatus(`已标注 #${st.timeline.length} → 小节 ${m.id}（${fmt(t)}）`);
+      setStatus(`已标注 #${st.timeline.length} → 第 ${m.id} 小节（${fmt(t)}）`);
       return;
     }
+
+    // Two-step Batch Mode: NEVER reuse previous manual record as implicit start
     if (!st.batchPending) {
+      st.batchNotice = null;
       st.batchPending = { measureId: m.id, startTime: t };
       renderAll();
-      setStatus(`批量起点：小节 ${m.id}（${fmt(t)}），请快进并点击终点小节`);
+      setStatus(`【批量第 2 步】已锁定起点：第 ${m.id} 小节 (${fmt(t)})，请到终点小节刚响起时点击终点`);
       return;
     }
-    const sId = st.batchPending.measureId, sT = st.batchPending.startTime, eId = m.id, eT = t;
-    st.batchPending = null;
-    if (eId < sId || eT <= sT + 0.05) { renderAll(); setStatus('批量终点需大于起点小节且晚于起点时间'); return; }
-    const span = st.measures.filter(x => x.id >= sId && x.id <= eId);
-    if (!span.length) { renderAll(); return; }
+
+    const S = st.batchPending.measureId;
+    const T_start = st.batchPending.startTime;
+    const E = m.id;
+    const T_end = t;
+
+    // Strict validation: E > S and T_end > T_start (keep S locked so user doesn't lose start point!)
+    if (E <= S || T_end <= T_start) {
+      window.alert('请先让音频播放或快进到终点小节再点击');
+      return;
+    }
+
+    const step = (T_end - T_start) / (E - S);
+    const span = st.measures.filter(x => x.id >= S && x.id <= E).sort((a, b) => a.id - b.id);
+    if (!span.length) return;
+
     pushUndo();
-    const step = (eT - sT) / span.length;
-    span.forEach((item, idx) => {
-      st.timeline.push({ seq: st.timeline.length + 1, measureId: item.id, startTime: r3(sT + idx * step), endTime: r3(sT + (idx + 1) * step) });
+    st.batchPending = null;
+
+    // Seamlessly stitch previous manual record's endTime to T_start
+    if (st.timeline.length > 0) {
+      st.timeline[st.timeline.length - 1].endTime = r3(T_start);
+    }
+
+    span.forEach(item => {
+      const sTime = r3(T_start + (item.id - S) * step);
+      const eTime = r3(T_start + (item.id - S + 1) * step);
+      st.timeline.push({
+        seq: st.timeline.length + 1,
+        measureId: item.id,
+        startTime: sTime,
+        endTime: eTime,
+      });
     });
     syncEnds();
-    st.timeline[st.timeline.length - 1].endTime = r3(eT);
+    // Endpoint measure E gets provisional endTime = T_end + step
+    st.timeline[st.timeline.length - 1].endTime = r3(T_end + step);
+
+    const N = span.length;
+    if (step < 1.0) {
+      const warnMsg = `⚠️ 已生成第 ${S}~${E} 小节（共 ${N} 格），平均每小节 ${step.toFixed(2)} 秒 —— 单小节过短，可能点早了，建议点撤销`;
+      st.batchNotice = { kind: 'warn', text: warnMsg };
+      setStatus(warnMsg);
+    } else {
+      const okMsg = `已生成第 ${S}~${E} 小节（共 ${N} 格），平均每小节 ${step.toFixed(2)} 秒`;
+      st.batchNotice = { kind: 'ok', text: okMsg };
+      setStatus(okMsg);
+    }
     renderAll();
-    setStatus(`批量标注小节 ${sId}～${eId}（共 ${span.length} 格，每格约 ${step.toFixed(2)}s）`);
   }
 
   function renderTimelineList() {
+    updateBatchBanner();
     const list = q('[data-gs-tllist]');
     q('[data-gs-tlstats]').textContent = `${st.timeline.length} 条记录`;
     q('[data-gs-lastend]').disabled = !st.timeline.length;
@@ -520,17 +585,50 @@
     q('[data-gs-cleartl]').disabled = !st.timeline.length;
     list.replaceChildren();
     st.timeline.forEach((it, i) => {
+      const hasEnd = Number.isFinite(it.endTime) && it.endTime >= it.startTime;
+      const dur = hasEnd ? (it.endTime - it.startTime) : null;
+      const isShort = dur !== null && dur < 1.0;
+
       const row = document.createElement('div');
-      row.className = 'gs-tlrow' + (i === st.activeTlIdx ? ' is-active' : '');
-      const s1 = document.createElement('span'); s1.textContent = '#' + it.seq; s1.style.cssText = 'color:#f9a8d4;font-weight:700';
-      const s2 = document.createElement('span'); s2.textContent = '格 ' + it.measureId;
-      const in1 = document.createElement('input'); in1.type = 'number'; in1.step = '0.05'; in1.min = '0'; in1.value = it.startTime;
-      in1.onchange = () => { const v = Number(in1.value); if (Number.isFinite(v) && v >= 0) { pushUndo(); it.startTime = r3(v); syncEnds(); renderAll(); } };
-      const in2 = document.createElement('input'); in2.type = 'number'; in2.step = '0.05'; in2.min = '0'; in2.value = it.endTime ?? ''; in2.placeholder = '终点'; in2.disabled = i < st.timeline.length - 1;
-      in2.onchange = () => { const v = in2.value.trim() === '' ? null : Number(in2.value); if (v === null || (Number.isFinite(v) && v > it.startTime)) { pushUndo(); it.endTime = v === null ? null : r3(v); renderAll(); } };
-      const del = document.createElement('button'); del.type = 'button'; del.className = 'gs-del'; del.textContent = '×';
+      row.className = 'gs-tlrow' + (i === st.activeTlIdx ? ' is-active' : '') + (isShort ? ' is-short-warn' : '');
+
+      const seqEl = document.createElement('span');
+      seqEl.className = 'gs-tl-seq';
+      seqEl.textContent = '#' + it.seq;
+
+      const textEl = document.createElement('span');
+      textEl.className = 'gs-tl-desc';
+      const endStr = hasEnd ? fmt(it.endTime) : '待定';
+      const durStr = dur !== null ? `(耗时 ${dur.toFixed(1)}s)` : '(待定)';
+      textEl.textContent = `第${it.measureId}小节 | ${fmt(it.startTime)} → ${endStr} ${durStr}`;
+      textEl.title = '点击可跳转到该小节起点试听；双击可微调时间数值';
+      textEl.onclick = () => {
+        if (Number.isFinite(audio.duration)) {
+          audio.currentTime = Math.min(audio.duration, Math.max(0, it.startTime));
+          q('[data-gs-seek]').value = audio.currentTime;
+          q('[data-gs-clock]').textContent = `${fmt(audio.currentTime)} / ${fmt(audio.duration)}`;
+        }
+      };
+      textEl.ondblclick = () => {
+        const input = window.prompt(`修改 #${it.seq}（第${it.measureId}小节）的起点时间（秒）：`, String(it.startTime));
+        if (input === null) return;
+        const v = Number(input.trim());
+        if (Number.isFinite(v) && v >= 0) {
+          pushUndo();
+          it.startTime = r3(v);
+          syncEnds();
+          renderAll();
+        }
+      };
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'gs-del';
+      del.textContent = '×';
+      del.title = '删除此条';
       del.onclick = () => { pushUndo(); st.timeline.splice(i, 1); syncEnds(); renderAll(); };
-      row.append(s1, s2, in1, in2, del);
+
+      row.append(seqEl, textEl, del);
       list.append(row);
     });
   }
@@ -593,9 +691,11 @@
     st.hLines = []; st.vBounds = []; st.vShorts = []; st.selectedLine = null; recomputeMeasures();
   };
   q('[data-gs-batch]').onchange = e => {
-    st.batchMode = e.target.checked; st.batchPending = null;
+    st.batchMode = e.target.checked;
+    st.batchPending = null;
+    st.batchNotice = null;
     q('[data-gs-markhint]').innerHTML = st.batchMode
-      ? '当前为<strong>批量自动标注</strong>：先点起点小节，再快进点终点小节，自动均分时间。'
+      ? '批量模式开启：严格按上方提示<strong>先点起点 → 播放到终点刚响起时再点终点</strong>，不会自动拿上一条手动记录当起点。'
       : '当前为<strong>手动逐格标注</strong>：播放音频时点击对应小节即记录起点（支持反复多次点击）。';
     renderAll();
   };
@@ -605,8 +705,18 @@
     if (t <= last.startTime) { setStatus('结束时间必须大于最后一条起点时间'); return; }
     pushUndo(); last.endTime = t; renderAll(); setStatus(`已记录末尾结束时间：${fmt(t)}`);
   };
-  q('[data-gs-undo]').onclick = () => { if (!st.undoStack.length) return; st.timeline = st.undoStack.pop(); st.batchPending = null; renderAll(); };
-  q('[data-gs-cleartl]').onclick = () => { if (!window.confirm('确认清空全部时间标注？')) return; pushUndo(); st.timeline = []; st.batchPending = null; renderAll(); };
+  q('[data-gs-undo]').onclick = () => {
+    if (!st.undoStack.length) return;
+    st.timeline = st.undoStack.pop();
+    st.batchPending = null;
+    st.batchNotice = null;
+    renderAll();
+    setStatus('已撤销上一步标注');
+  };
+  q('[data-gs-cleartl]').onclick = () => {
+    if (!window.confirm('确认清空全部时间标注？')) return;
+    pushUndo(); st.timeline = []; st.batchPending = null; st.batchNotice = null; renderAll();
+  };
   q('[data-gs-fromstart]').onclick = () => {
     const firstT = st.timeline.length ? Math.max(0, st.timeline[0].startTime - 0.5) : 0;
     audio.currentTime = firstT; st.lastScrolledRow = -1; audio.play().catch(() => {});
@@ -714,8 +824,26 @@
   q('[data-gs-close]').onclick = closeStudio;
   dialog.addEventListener('close', () => { audio.pause(); st.open = false; });
 
+  // Intercept dialog native 'cancel' (Esc key) when batchPending is active so Esc cancels batch step 2 instead of closing dialog!
+  dialog.addEventListener('cancel', e => {
+    if (st.step === 2 && st.batchMode && st.batchPending) {
+      e.preventDefault();
+      st.batchPending = null;
+      renderAll();
+      setStatus('已取消当前批量起点，回到【批量第 1 步】');
+    }
+  });
+
   document.addEventListener('keydown', e => {
     if (!st.open) return;
+    if (e.code === 'Escape' && st.step === 2 && st.batchMode && st.batchPending) {
+      e.preventDefault();
+      e.stopPropagation();
+      st.batchPending = null;
+      renderAll();
+      setStatus('已取消当前批量起点，回到【批量第 1 步】');
+      return;
+    }
     const tag = (document.activeElement?.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
     if (e.code === 'Space') { e.preventDefault(); togglePlay(); return; }
@@ -737,7 +865,7 @@
     st.base = song.base || `library/${song.id}/`;
     q('[data-gs-title]').textContent = '制作跟谱 · ' + song.title;
     st.hLines = []; st.vBounds = []; st.vShorts = []; st.measures = []; st.timeline = []; st.undoStack = [];
-    st.selectedLine = null; st.batchPending = null; st.batchMode = false; q('[data-gs-batch]').checked = false;
+    st.selectedLine = null; st.batchPending = null; st.batchNotice = null; st.batchMode = false; q('[data-gs-batch]').checked = false;
 
     // Fetch existing grid-timeline.json and score-map.json for page list
     let existing = null, smap = null;
