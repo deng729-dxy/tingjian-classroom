@@ -5,133 +5,136 @@
   const dialog = document.createElement('dialog');
   dialog.className = 'grid-studio-dialog';
   dialog.innerHTML = `
-    <div class="gs-shell">
-      <div class="gs-stage-col">
-        <div class="gs-canvas-scroll" data-gs-scroll>
-          <div class="gs-score-canvas" data-gs-canvas>
-            <div class="gs-stitched-images" data-gs-images></div>
-            <div class="gs-layer gs-measures-layer" data-gs-measures></div>
-            <div class="gs-layer gs-sweep-layer"><div class="gs-sweep-block" data-gs-sweep hidden></div></div>
-            <div class="gs-layer gs-lines-layer" data-gs-lines></div>
-            <div class="gs-layer gs-ghost-layer">
-              <div class="gs-ghost h" data-gs-gh></div>
-              <div class="gs-ghost vb" data-gs-gvb></div>
-              <div class="gs-ghost vs" data-gs-gvs></div>
+    <div class="gs-root">
+      <div class="gs-main">
+        <div class="gs-stage-col">
+          <div class="gs-canvas-scroll" data-gs-scroll>
+            <div class="gs-score-canvas" data-gs-canvas>
+              <div class="gs-stitched-images" data-gs-images></div>
+              <div class="gs-layer gs-measures-layer" data-gs-measures></div>
+              <div class="gs-layer gs-sweep-layer"><div class="gs-sweep-block" data-gs-sweep hidden></div></div>
+              <div class="gs-layer gs-lines-layer" data-gs-lines></div>
+              <div class="gs-layer gs-ghost-layer">
+                <div class="gs-ghost h" data-gs-gh></div>
+                <div class="gs-ghost vb" data-gs-gvb></div>
+                <div class="gs-ghost vs" data-gs-gvs></div>
+              </div>
             </div>
           </div>
         </div>
-        <div class="gs-audio-bar">
-          <button type="button" class="gs-btn pink" data-gs-play disabled>▶ 播放 (Space)</button>
-          <button type="button" class="gs-btn" data-gs-back disabled title="快捷键 F4">⏪ -2s (F4)</button>
-          <button type="button" class="gs-btn" data-gs-fwd disabled title="快捷键 F5">⏩ +3s (F5)</button>
-          <div class="gs-seek-wrap">
-            <input type="range" min="0" max="1" step="0.01" value="0" data-gs-seek disabled>
-            <span class="gs-clock" data-gs-clock>00:00.00 / 00:00.00</span>
+
+        <div class="gs-resizer" data-gs-resizer title="按住左右拖动调节操作台宽度（260px ~ 600px）"></div>
+
+        <aside class="gs-panel" data-gs-panel>
+          <div class="gs-panel-head">
+            <div>
+              <h2 data-gs-title>制作跟谱</h2>
+              <p>网格切小节 · 批量标时间 · 粉色扫色</p>
+            </div>
+            <button type="button" class="gs-btn" data-gs-close>关闭</button>
           </div>
-          <div class="gs-btn-row" style="gap:4px">
-            <button type="button" class="gs-btn" data-gs-speed="0.75">0.75x</button>
-            <button type="button" class="gs-btn speed-on" data-gs-speed="1">1.0x</button>
+
+          <nav class="gs-tabs" data-gs-tabs>
+            <button type="button" class="gs-tab active" data-gs-step="1">1. 切分小节</button>
+            <button type="button" class="gs-tab" data-gs-step="2">2. 标记时间</button>
+            <button type="button" class="gs-tab" data-gs-step="3">3. 预览保存</button>
+          </nav>
+
+          <div class="gs-panel-body">
+            <div data-gs-pane="1" class="gs-pane">
+              <div class="gs-card">
+                <h3>画线模式 <small data-gs-linestats>0 横 / 0 边界 / 0 短竖</small></h3>
+                <div class="gs-grid-2" data-gs-drawgroup>
+                  <button type="button" class="gs-btn active-h" data-gs-draw="h-line">画横线（蓝）</button>
+                  <button type="button" class="gs-btn" data-gs-draw="v-bound">画左右边界竖线</button>
+                  <button type="button" class="gs-btn" data-gs-draw="v-short">画小节短竖线</button>
+                  <button type="button" class="gs-btn" data-gs-draw="select">选中/查看格子</button>
+                </div>
+                <p class="gs-hint">• 点击线条选中：<kbd>W</kbd>/<kbd>S</kbd> 调横线，<kbd>A</kbd>/<kbd>D</kbd> 调竖线（配 <kbd>Shift</kbd> 大步微调）。<br>• 按 <kbd>Delete</kbd> 或<strong>右键线条</strong>直接删除。<br>• <kbd>Ctrl</kbd>+滚轮缩放谱面，<kbd>Shift</kbd>+滚轮/左键拖动平移谱面。</p>
+              </div>
+
+              <div class="gs-card">
+                <h3>小节网格 <small data-gs-mstats>0 个小节</small></h3>
+                <div class="gs-btn-row">
+                  <button type="button" class="gs-btn danger" data-gs-delline disabled>删除选中线</button>
+                  <button type="button" class="gs-btn danger" data-gs-cleargrid>清空线条</button>
+                </div>
+                <p class="gs-hint" data-gs-selinfo>画好至少 2 条横线后自动生成全部小节格子。</p>
+              </div>
+
+              <div class="gs-card">
+                <h3>导入已有方案 <small>兼容 studio.html</small></h3>
+                <label class="gs-btn" style="width:100%;cursor:pointer">导入已有 JSON 文件<input type="file" accept=".json,application/json" data-gs-import hidden></label>
+              </div>
+            </div>
+
+            <div data-gs-pane="2" class="gs-pane" hidden>
+              <div class="gs-card">
+                <h3>标注模式 <small data-gs-tlstats>0 条记录</small></h3>
+                <label class="gs-batch-toggle">
+                  <input type="checkbox" data-gs-batch>
+                  <span>开启「批量自动标注」（点起点格 → 点终点格均分时间）</span>
+                </label>
+                <p class="gs-hint" data-gs-markhint>当前为<strong>手动逐格标注</strong>：播放音频时点击对应小节即记录起点（同一小节可重复点击以支持反复/跳房子）。</p>
+                <div class="gs-btn-row" style="margin-top:8px">
+                  <button type="button" class="gs-btn teal" data-gs-lastend disabled>记录末尾结束时间</button>
+                  <button type="button" class="gs-btn" data-gs-undo disabled>撤销</button>
+                  <button type="button" class="gs-btn danger" data-gs-cleartl disabled>清空</button>
+                </div>
+              </div>
+
+              <div class="gs-card">
+                <h3>播放序列 <small>结束时间自动衔接下一条</small></h3>
+                <div class="gs-list" data-gs-tllist></div>
+              </div>
+            </div>
+
+            <div data-gs-pane="3" class="gs-pane" hidden>
+              <div class="gs-card">
+                <h3>粉色扫色预览</h3>
+                <p class="gs-hint" style="margin-top:0">辅助网格已隐藏。按 <kbd>Space</kbd> 或下方按钮播放，验证扫色与自动滚屏效果。</p>
+                <button type="button" class="gs-btn pink" data-gs-fromstart style="width:100%;margin-top:8px">从头预览播放</button>
+                <p class="gs-hint" data-gs-now>当前播放小节：—</p>
+              </div>
+
+              <div class="gs-card">
+                <h3>保存并发布</h3>
+                <button type="button" class="gs-btn primary" data-gs-save style="width:100%;padding:10px">保存并同步公开课堂</button>
+                <div class="gs-grid-2" style="margin-top:8px">
+                  <button type="button" class="gs-btn" data-gs-export>导出 JSON 备份</button>
+                  <label class="gs-btn" style="cursor:pointer">导入 JSON<input type="file" accept=".json,application/json" data-gs-import3 hidden></label>
+                </div>
+              </div>
+            </div>
           </div>
-          <div class="gs-btn-row" style="gap:3px" title="在谱面上按住 Ctrl + 鼠标滚轮可自由缩放谱面，不遮挡右侧操作台">
-            <button type="button" class="gs-btn" data-gs-zoom-out>−</button>
-            <button type="button" class="gs-btn" data-gs-zoom-reset>100%</button>
-            <button type="button" class="gs-btn" data-gs-zoom-in>＋</button>
-          </div>
-          <select data-gs-track title="监听音轨">
-            <option value="vocals">听导唱</option>
-            <option value="reference">听原唱合轨</option>
-            <option value="accompaniment">听纯伴奏</option>
-          </select>
-        </div>
+
+          <div class="gs-status" data-gs-status>就绪</div>
+        </aside>
       </div>
 
-      <div class="gs-resizer" data-gs-resizer title="左右拖动可调整操作台宽度"></div>
-
-      <aside class="gs-panel" data-gs-panel>
-        <div class="gs-panel-head">
-          <div>
-            <h2 data-gs-title>制作跟谱</h2>
-            <p>网格切小节 · 批量标时间 · 粉色扫色</p>
-          </div>
-          <button type="button" class="gs-btn" data-gs-close>关闭</button>
+      <footer class="gs-audio-bar">
+        <button type="button" class="gs-btn pink" data-gs-play disabled>▶ 播放 (Space)</button>
+        <button type="button" class="gs-btn" data-gs-back disabled title="快捷键 F4">⏪ -2s (F4)</button>
+        <button type="button" class="gs-btn" data-gs-fwd disabled title="快捷键 F5">⏩ +3s (F5)</button>
+        <div class="gs-seek-wrap">
+          <input type="range" min="0" max="1" step="0.01" value="0" data-gs-seek disabled>
+          <span class="gs-clock" data-gs-clock>00:00.00 / 00:00.00</span>
         </div>
-
-        <nav class="gs-tabs" data-gs-tabs>
-          <button type="button" class="gs-tab active" data-gs-step="1">1. 切分小节</button>
-          <button type="button" class="gs-tab" data-gs-step="2">2. 标记时间</button>
-          <button type="button" class="gs-tab" data-gs-step="3">3. 预览保存</button>
-        </nav>
-
-        <div class="gs-panel-body">
-          <div data-gs-pane="1" class="gs-pane">
-            <div class="gs-card">
-              <h3>画线模式 <small data-gs-linestats>0 横 / 0 边界 / 0 短竖</small></h3>
-              <div class="gs-grid-2" data-gs-drawgroup>
-                <button type="button" class="gs-btn active-h" data-gs-draw="h-line">画横线（蓝）</button>
-                <button type="button" class="gs-btn" data-gs-draw="v-bound">画左右边界竖线</button>
-                <button type="button" class="gs-btn" data-gs-draw="v-short">画小节短竖线</button>
-                <button type="button" class="gs-btn" data-gs-draw="select">选中/查看格子</button>
-              </div>
-              <p class="gs-hint">• 点击线条选中：<kbd>W</kbd>/<kbd>S</kbd> 调横线，<kbd>A</kbd>/<kbd>D</kbd> 调竖线（配 <kbd>Shift</kbd> 大步微调）。<br>• 按 <kbd>Delete</kbd> 或<strong>右键线条</strong>直接删除。</p>
-            </div>
-
-            <div class="gs-card">
-              <h3>小节网格 <small data-gs-mstats>0 个小节</small></h3>
-              <div class="gs-btn-row">
-                <button type="button" class="gs-btn danger" data-gs-delline disabled>删除选中线</button>
-                <button type="button" class="gs-btn danger" data-gs-cleargrid>清空线条</button>
-              </div>
-              <p class="gs-hint" data-gs-selinfo>画好至少 2 条横线后自动生成全部小节格子。</p>
-            </div>
-
-            <div class="gs-card">
-              <h3>导入已有方案 <small>兼容 studio.html</small></h3>
-              <label class="gs-btn" style="width:100%;cursor:pointer">导入已有 JSON 文件<input type="file" accept=".json,application/json" data-gs-import hidden></label>
-            </div>
-          </div>
-
-          <div data-gs-pane="2" class="gs-pane" hidden>
-            <div class="gs-card">
-              <h3>标注模式 <small data-gs-tlstats>0 条记录</small></h3>
-              <label class="gs-batch-toggle">
-                <input type="checkbox" data-gs-batch>
-                <span>开启「批量自动标注」（点起点格 → 点终点格均分时间）</span>
-              </label>
-              <p class="gs-hint" data-gs-markhint>当前为<strong>手动逐格标注</strong>：播放音频时点击对应小节即记录起点（同一小节可重复点击以支持反复/跳房子）。</p>
-              <div class="gs-btn-row" style="margin-top:8px">
-                <button type="button" class="gs-btn teal" data-gs-lastend disabled>记录末尾结束时间</button>
-                <button type="button" class="gs-btn" data-gs-undo disabled>撤销</button>
-                <button type="button" class="gs-btn danger" data-gs-cleartl disabled>清空</button>
-              </div>
-            </div>
-
-            <div class="gs-card">
-              <h3>播放序列 <small>结束时间自动衔接下一条</small></h3>
-              <div class="gs-list" data-gs-tllist></div>
-            </div>
-          </div>
-
-          <div data-gs-pane="3" class="gs-pane" hidden>
-            <div class="gs-card">
-              <h3>粉色扫色预览</h3>
-              <p class="gs-hint" style="margin-top:0">辅助网格已隐藏。按 <kbd>Space</kbd> 或下方按钮播放，验证扫色与自动滚屏效果。</p>
-              <button type="button" class="gs-btn pink" data-gs-fromstart style="width:100%;margin-top:8px">从头预览播放</button>
-              <p class="gs-hint" data-gs-now>当前播放小节：—</p>
-            </div>
-
-            <div class="gs-card">
-              <h3>保存并发布</h3>
-              <button type="button" class="gs-btn primary" data-gs-save style="width:100%;padding:10px">保存并同步公开课堂</button>
-              <div class="gs-grid-2" style="margin-top:8px">
-                <button type="button" class="gs-btn" data-gs-export>导出 JSON 备份</button>
-                <label class="gs-btn" style="cursor:pointer">导入 JSON<input type="file" accept=".json,application/json" data-gs-import3 hidden></label>
-              </div>
-            </div>
-          </div>
+        <div class="gs-btn-row" style="gap:4px">
+          <button type="button" class="gs-btn" data-gs-speed="0.75">0.75x</button>
+          <button type="button" class="gs-btn speed-on" data-gs-speed="1">1.0x</button>
         </div>
-
-        <div class="gs-status" data-gs-status>就绪</div>
-      </aside>
+        <div class="gs-btn-row" style="gap:3px" title="Ctrl+滚轮缩放谱面（50%~300%），Shift+滚轮或Shift+左键拖拽平移">
+          <button type="button" class="gs-btn" data-gs-zoom-out>−</button>
+          <button type="button" class="gs-btn" data-gs-zoom-reset style="min-width:52px">100%</button>
+          <button type="button" class="gs-btn" data-gs-zoom-in>＋</button>
+        </div>
+        <select data-gs-track title="监听音轨">
+          <option value="vocals">听导唱</option>
+          <option value="reference">听原唱合轨</option>
+          <option value="accompaniment">听纯伴奏</option>
+        </select>
+      </footer>
     </div>
     <audio preload="auto" data-gs-audio hidden></audio>
   `;
@@ -174,7 +177,7 @@
 
   function applyZoom(newZoom, pivotClientX, pivotClientY) {
     const oldZoom = st.zoom;
-    st.zoom = Math.max(0.5, Math.min(2.8, Math.round(newZoom * 20) / 20));
+    st.zoom = Math.max(0.5, Math.min(3.0, Math.round(newZoom * 20) / 20));
     const avail = Math.max(360, scrollEl.clientWidth - 48);
     if (!st.baseWidth || oldZoom === 1) st.baseWidth = Math.min(920, avail);
     const targetW = Math.round(st.baseWidth * st.zoom);
@@ -199,15 +202,23 @@
     }
   }
 
-  // Ctrl + Wheel zooms ONLY the left score canvas (never scales/overlaps the right panel)
+  // Ctrl+Wheel zooms ONLY score canvas (50%~300%); Shift+Wheel scrolls horizontally
   scrollEl.addEventListener('wheel', e => {
-    if (!st.open || !e.ctrlKey) return;
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.15 : -0.15;
-    applyZoom(st.zoom + delta, e.clientX, e.clientY);
+    if (!st.open) return;
+    if (e.ctrlKey) {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      applyZoom(st.zoom + delta, e.clientX, e.clientY);
+      return;
+    }
+    if (e.shiftKey) {
+      e.preventDefault();
+      const step = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      scrollEl.scrollLeft += step;
+    }
   }, { passive: false });
 
-  // Also prevent Ctrl+Wheel on the right panel from shrinking/breaking layout
+  // Prevent Ctrl+Wheel on right panel from zooming the whole browser page
   dialog.addEventListener('wheel', e => {
     if (!st.open || !e.ctrlKey) return;
     if (e.target.closest('[data-gs-scroll]')) return;
@@ -216,11 +227,56 @@
     applyZoom(st.zoom + delta);
   }, { passive: false });
 
+  // Shift + Left-Click Drag to freely pan the score canvas
+  let panState = null;
+  let suppressNextClick = false;
+  scrollEl.addEventListener('pointerdown', e => {
+    if (!st.open || e.button !== 0 || !e.shiftKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    panState = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startL: scrollEl.scrollLeft,
+      startT: scrollEl.scrollTop,
+      moved: false,
+    };
+    scrollEl.classList.add('is-panning');
+    scrollEl.setPointerCapture(e.pointerId);
+  }, { capture: true });
+  scrollEl.addEventListener('pointermove', e => {
+    if (!panState || e.pointerId !== panState.id) return;
+    const dx = e.clientX - panState.startX, dy = e.clientY - panState.startY;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) panState.moved = true;
+    scrollEl.scrollLeft = panState.startL - dx;
+    scrollEl.scrollTop = panState.startT - dy;
+  });
+  function endPan(e) {
+    if (!panState || (e && e.pointerId !== panState.id)) return;
+    if (panState.moved) suppressNextClick = true;
+    panState = null;
+    scrollEl.classList.remove('is-panning');
+    setTimeout(() => { suppressNextClick = false; }, 60);
+  }
+  scrollEl.addEventListener('pointerup', endPan);
+  scrollEl.addEventListener('pointercancel', endPan);
+  scrollEl.addEventListener('click', e => {
+    if (suppressNextClick) { e.preventDefault(); e.stopPropagation(); suppressNextClick = false; }
+  }, { capture: true });
+
+  document.addEventListener('keydown', e => {
+    if (st.open && e.key === 'Shift') scrollEl.classList.add('shift-pan-ready');
+  });
+  document.addEventListener('keyup', e => {
+    if (e.key === 'Shift') scrollEl.classList.remove('shift-pan-ready');
+  });
+
   q('[data-gs-zoom-in]').onclick = () => applyZoom(st.zoom + 0.15);
   q('[data-gs-zoom-out]').onclick = () => applyZoom(st.zoom - 0.15);
   q('[data-gs-zoom-reset]').onclick = () => { st.baseWidth = Math.min(920, Math.max(360, scrollEl.clientWidth - 48)); applyZoom(1); };
 
-  // Draggable vertical splitter between left score canvas and right panel
+  // Draggable vertical splitter between left score canvas and right panel (260px ~ 600px)
   const resizer = q('[data-gs-resizer]');
   const panelEl = q('[data-gs-panel]');
   let resizing = false;
@@ -233,7 +289,8 @@
   resizer.addEventListener('pointermove', e => {
     if (!resizing) return;
     const dlgRect = dialog.getBoundingClientRect();
-    const newW = Math.max(260, Math.min(Math.floor(dlgRect.width * 0.55), Math.round(dlgRect.right - e.clientX)));
+    const maxW = Math.min(600, Math.max(260, Math.floor(dlgRect.width - 260)));
+    const newW = Math.max(260, Math.min(maxW, Math.round(dlgRect.right - e.clientX)));
     st.panelWidth = newW;
     panelEl.style.width = newW + 'px';
   });
