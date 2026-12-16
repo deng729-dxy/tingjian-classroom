@@ -239,5 +239,108 @@ function timelineSegments(timeline){
 
 const TimelineEngine={normalize:normalizeTimeline,positionAt:timelinePositionAt,segments:timelineSegments};
 scope.TimelineEngine=TimelineEngine;
-if(typeof module!=='undefined')module.exports={positionAt,beatPulseAt,sweepStart,TimelineEngine};
+
+// ---------- Grid-Measure Sweep Engine (stitched 0~1 normalized coordinates) ----------
+function normalizeGridTimeline(raw){
+ if(!raw||!Array.isArray(raw.measures)||!Array.isArray(raw.timeline))return null;
+ const measures=raw.measures
+  .filter(m=>m&&Number.isInteger(Number(m.id))&&[m.x1,m.y1,m.x2,m.y2].every(Number.isFinite)&&m.x2>m.x1&&m.y2>m.y1)
+  .map(m=>({
+   id:Number(m.id),
+   row:Number.isInteger(Number(m.row))?Number(m.row):0,
+   col:Number.isInteger(Number(m.col))?Number(m.col):0,
+   x1:Math.max(0,Math.min(1,Number(m.x1))),
+   y1:Math.max(0,Math.min(1,Number(m.y1))),
+   x2:Math.max(0,Math.min(1,Number(m.x2))),
+   y2:Math.max(0,Math.min(1,Number(m.y2))),
+  }));
+ if(!measures.length)return null;
+ const measuresById=new Map(measures.map(m=>[m.id,m]));
+ const timeline=raw.timeline
+  .filter(t=>t&&measuresById.has(Number(t.measureId))&&Number.isFinite(Number(t.startTime)))
+  .map((t,i)=>({
+   seq:i+1,
+   measureId:Number(t.measureId),
+   startTime:Number(t.startTime),
+   endTime:t.endTime===null||t.endTime===undefined?null:Number(t.endTime),
+  }));
+ for(let i=0;i<timeline.length-1;i++){
+  if(timeline[i].endTime===null||timeline[i].endTime<=timeline[i].startTime){
+   timeline[i].endTime=timeline[i+1].startTime;
+  }
+ }
+ return {
+  version:raw.version||1,
+  images:Array.isArray(raw.images)?raw.images.slice():[],
+  grid:raw.grid||null,
+  measures,
+  measuresById,
+  timeline,
+ };
+}
+
+function gridStateAt(grid,time,duration){
+ if(!grid||!grid.timeline.length||!Number.isFinite(time))return null;
+ const list=grid.timeline;
+ for(let i=0;i<list.length;i++){
+  const item=list[i];
+  const endT=Number.isFinite(item.endTime)&&item.endTime>item.startTime?item.endTime:(Number.isFinite(duration)&&duration>item.startTime?duration:item.startTime+2);
+  if(time>=item.startTime&&time<endT){
+   const m=grid.measuresById.get(item.measureId);
+   if(!m)return null;
+   const span=Math.max(1e-4,endT-item.startTime);
+   const progress=Math.max(0,Math.min(1,(time-item.startTime)/span));
+   return {
+    source:'grid',
+    index:i,
+    seq:item.seq,
+    measureId:m.id,
+    row:m.row,
+    col:m.col,
+    x1:m.x1,y1:m.y1,x2:m.x2,y2:m.y2,
+    x:m.x1+(m.x2-m.x1)*progress,
+    y:m.y1,
+    h:m.y2-m.y1,
+    width:(m.x2-m.x1)*progress,
+    progress,
+    startTime:item.startTime,
+    endTime:endT,
+    holding:false,
+   };
+  }
+ }
+ return null;
+}
+
+function gridSegments(grid,duration){
+ if(!grid||!grid.measures.length)return [];
+ const timesByMeasure=new Map();
+ for(const item of grid.timeline){
+  const endT=Number.isFinite(item.endTime)&&item.endTime>item.startTime?item.endTime:(Number.isFinite(duration)&&duration>item.startTime?duration:item.startTime+2);
+  if(!timesByMeasure.has(item.measureId))timesByMeasure.set(item.measureId,[]);
+  timesByMeasure.get(item.measureId).push({seq:item.seq,start:item.startTime,end:endT});
+ }
+ const segs=[];
+ for(const m of grid.measures){
+  const occ=timesByMeasure.get(m.id);
+  if(!occ||!occ.length)continue;
+  segs.push({
+   page:1,
+   measureId:m.id,
+   row:m.row,
+   col:m.col,
+   x:m.x1,y:m.y1,w:m.x2-m.x1,h:m.y2-m.y1,
+   followY:m.y1,followH:m.y2-m.y1,
+   start:occ[0].start,
+   end:occ[0].end,
+   occurrences:occ,
+   text:`小节 ${m.id}`,
+  });
+ }
+ return segs;
+}
+
+const GridSweepEngine={normalize:normalizeGridTimeline,stateAt:gridStateAt,segments:gridSegments};
+scope.GridSweepEngine=GridSweepEngine;
+if(typeof module!=='undefined')module.exports={positionAt,beatPulseAt,sweepStart,TimelineEngine,GridSweepEngine};
 })(typeof window!=='undefined'?window:globalThis);
