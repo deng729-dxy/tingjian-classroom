@@ -124,18 +124,20 @@
           <button type="button" class="gs-btn" data-gs-zoom-in>＋</button>
         </div>
         <select data-gs-track title="监听音轨">
+          <option value="reference" selected>听原唱合轨</option>
           <option value="vocals">听导唱</option>
-          <option value="reference">听原唱合轨</option>
           <option value="accompaniment">听纯伴奏</option>
         </select>
       </footer>
     </div>
     <audio preload="auto" data-gs-audio hidden></audio>
+    <audio preload="auto" data-gs-audio-voc hidden></audio>
   `;
   document.body.append(dialog);
 
   const q = sel => dialog.querySelector(sel);
   const audio = q('[data-gs-audio]');
+  const audioVoc = q('[data-gs-audio-voc]');
   const scrollEl = q('[data-gs-scroll]');
   const pagesStackEl = q('[data-gs-pages]');
 
@@ -747,9 +749,7 @@
         const targetM = st.measures.find(x => x.id === it.measureId);
         if (targetM) scrollToMeasure(targetM, 'smooth');
         if (Number.isFinite(audio.duration)) {
-          audio.currentTime = Math.min(audio.duration, Math.max(0, it.startTime));
-          q('[data-gs-seek]').value = audio.currentTime;
-          q('[data-gs-clock]').textContent = `${fmt(audio.currentTime)} / ${fmt(audio.duration)}`;
+          seekBoth(it.startTime);
         }
       };
       textEl.ondblclick = () => {
@@ -879,36 +879,108 @@
   };
   q('[data-gs-fromstart]').onclick = () => {
     const firstT = st.timeline.length ? Math.max(0, st.timeline[0].startTime - 0.5) : 0;
-    audio.currentTime = firstT; st.lastScrolledKey = ''; audio.play().catch(() => {});
+    st.lastScrolledKey = '';
+    seekBoth(firstT);
+    playBoth();
   };
 
   audio.preservesPitch = true;
-  audio.onloadedmetadata = () => {
-    q('[data-gs-seek]').max = audio.duration || 1;
+  audioVoc.preservesPitch = true;
+
+  function applyTrackMode(mode) {
+    if (mode === 'vocals') {
+      audio.muted = true;
+      audioVoc.muted = false;
+      audioVoc.volume = 1.0;
+    } else if (mode === 'accompaniment') {
+      audio.muted = false;
+      audio.volume = 1.0;
+      audioVoc.muted = true;
+    } else {
+      // 'reference': 合成原唱合轨（伴奏 + 导唱双轨即时合声，100% 曲目可用且复用主站缓存零延迟）
+      audio.muted = false;
+      audio.volume = 1.0;
+      audioVoc.muted = false;
+      audioVoc.volume = 0.85;
+    }
+  }
+
+  function syncVocTime(force) {
+    if (audioVoc.readyState < 1) return;
+    const t = audio.currentTime || 0;
+    if (force || Math.abs((audioVoc.currentTime || 0) - t) > 0.12) {
+      try { audioVoc.currentTime = Math.min(audioVoc.duration || t, Math.max(0, t)); } catch {}
+    }
+  }
+
+  function playBoth() {
+    syncVocTime(true);
+    audio.play().catch(() => {});
+    audioVoc.play().catch(() => {});
+  }
+
+  function pauseBoth() {
+    audio.pause();
+    audioVoc.pause();
+  }
+
+  function seekBoth(targetTime) {
+    if (!Number.isFinite(audio.duration)) return;
+    const t = Math.max(0, Math.min(audio.duration, targetTime));
+    audio.currentTime = t;
+    if (audioVoc.readyState >= 1) {
+      try { audioVoc.currentTime = Math.min(audioVoc.duration || t, t); } catch {}
+    }
+    q('[data-gs-seek]').value = t;
+    q('[data-gs-clock]').textContent = `${fmt(t)} / ${fmt(audio.duration)}`;
+    if (st.step === 3) renderPreview(t);
+  }
+
+  function enableAudioControls() {
+    const dur = audio.duration || 0;
+    if (!Number.isFinite(dur) || dur <= 0) return;
+    q('[data-gs-seek]').max = dur;
     q('[data-gs-seek]').disabled = q('[data-gs-play]').disabled = q('[data-gs-back]').disabled = q('[data-gs-fwd]').disabled = false;
-    q('[data-gs-clock]').textContent = `${fmt(0)} / ${fmt(audio.duration)}`;
+    q('[data-gs-clock]').textContent = `${fmt(audio.currentTime || 0)} / ${fmt(dur)}`;
+  }
+
+  audio.onloadedmetadata = enableAudioControls;
+  audioVoc.onloadedmetadata = () => {
+    if (st.playing && audioVoc.paused) {
+      syncVocTime(true);
+      audioVoc.play().catch(() => {});
+    }
   };
-  audio.onplay = () => { st.playing = true; q('[data-gs-play]').textContent = 'Ⅱ 暂停 (Space)'; };
-  audio.onpause = audio.onended = () => { st.playing = false; q('[data-gs-play]').textContent = '▶ 播放 (Space)'; };
-  const togglePlay = () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); };
-  const jump = d => { if (!Number.isFinite(audio.duration)) return; audio.currentTime = Math.max(0, Math.min(audio.duration, (audio.currentTime || 0) + d)); q('[data-gs-seek]').value = audio.currentTime; q('[data-gs-clock]').textContent = `${fmt(audio.currentTime)} / ${fmt(audio.duration)}`; if (st.step === 3) renderPreview(audio.currentTime); };
+  audio.onplay = () => {
+    st.playing = true;
+    q('[data-gs-play]').textContent = 'Ⅱ 暂停 (Space)';
+    if (audioVoc.paused && audioVoc.readyState >= 1) {
+      syncVocTime(true);
+      audioVoc.play().catch(() => {});
+    }
+  };
+  audio.onpause = audio.onended = () => {
+    st.playing = false;
+    audioVoc.pause();
+    q('[data-gs-play]').textContent = '▶ 播放 (Space)';
+  };
+  const togglePlay = () => { if (audio.paused) playBoth(); else pauseBoth(); };
+  const jump = d => { if (!Number.isFinite(audio.duration)) return; seekBoth((audio.currentTime || 0) + d); };
   q('[data-gs-play]').onclick = togglePlay;
   q('[data-gs-back]').onclick = () => jump(-2);
   q('[data-gs-fwd]').onclick = () => jump(3);
-  q('[data-gs-seek]').oninput = e => { audio.currentTime = Number(e.target.value); q('[data-gs-clock]').textContent = `${fmt(audio.currentTime)} / ${fmt(audio.duration || 0)}`; if (st.step === 3) renderPreview(audio.currentTime); };
+  q('[data-gs-seek]').oninput = e => { seekBoth(Number(e.target.value)); };
   dialog.querySelectorAll('[data-gs-speed]').forEach(b => {
     b.onclick = () => {
       const rate = Number(b.dataset.gsSpeed);
       audio.preservesPitch = true; audio.playbackRate = rate;
+      audioVoc.preservesPitch = true; audioVoc.playbackRate = rate;
       dialog.querySelectorAll('[data-gs-speed]').forEach(x => x.classList.toggle('speed-on', x === b));
     };
   });
   q('[data-gs-track]').onchange = e => {
-    const t = audio.currentTime || 0, wasPlaying = !audio.paused;
-    const map = { vocals: 'vocals.m4a', accompaniment: 'accompaniment.m4a', reference: st.song?.id === 'builtin' ? 'mv-reference.m4a' : 'reference.m4a' };
-    audio.src = st.base + (map[e.target.value] || 'vocals.m4a');
-    audio.load();
-    audio.addEventListener('loadedmetadata', () => { audio.currentTime = Math.min(t, audio.duration || t); if (wasPlaying) audio.play().catch(() => {}); }, { once: true });
+    applyTrackMode(e.target.value);
+    if (st.playing) syncVocTime(false);
   };
 
   function buildPayload() {
@@ -1053,12 +1125,12 @@
   };
 
   function closeStudio() {
-    audio.pause();
+    pauseBoth();
     st.open = false;
     dialog.close();
   }
   q('[data-gs-close]').onclick = closeStudio;
-  dialog.addEventListener('close', () => { audio.pause(); st.open = false; });
+  dialog.addEventListener('close', () => { pauseBoth(); st.open = false; });
 
   dialog.addEventListener('cancel', e => {
     if (st.step === 2 && st.batchMode && st.batchPending) {
@@ -1114,6 +1186,25 @@
     st.selectedLine = null; st.batchPending = null; st.batchNotice = null; st.batchMode = false; q('[data-gs-batch]').checked = false;
     st.lastScrolledKey = '';
 
+    // 立即并行预热伴奏 + 导唱双轨（默认合成原唱合轨，直接复用主站浏览器缓存，无需等 JSON 返回）
+    const revSuffix = song.mediaRevision ? '?v=' + encodeURIComponent(song.mediaRevision) : '';
+    const accUrl = st.base + 'accompaniment.m4a' + revSuffix;
+    const vocUrl = st.base + 'vocals.m4a' + revSuffix;
+    q('[data-gs-track]').value = 'reference';
+    applyTrackMode('reference');
+    const sameTrack = audio.getAttribute('src') === accUrl && audioVoc.getAttribute('src') === vocUrl;
+    if (sameTrack && audio.readyState >= 1) {
+      pauseBoth();
+      seekBoth(0);
+      enableAudioControls();
+    } else {
+      q('[data-gs-seek]').disabled = q('[data-gs-play]').disabled = q('[data-gs-back]').disabled = q('[data-gs-fwd]').disabled = true;
+      audio.src = accUrl;
+      audioVoc.src = vocUrl;
+      audio.load();
+      audioVoc.load();
+    }
+
     let existing = null, smap = null, localDraft = null;
     try { const rawLs = localStorage.getItem(LS_PREFIX + song.id); if (rawLs) localDraft = JSON.parse(rawLs); } catch {}
     try { const r = await fetch(st.base + 'grid-timeline.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) existing = await r.json(); } catch {}
@@ -1125,7 +1216,6 @@
     const pageNames = (existing?.images?.length ? existing.images : null)
       || (smap?.pages?.length ? smap.pages : null)
       || (song.id === 'builtin' ? ['score-1.jpg', 'score-2.jpg'] : ['page-1.jpg']);
-    const revSuffix = song.mediaRevision ? '?v=' + encodeURIComponent(song.mediaRevision) : '';
     st.pages = pageNames.map((name, idx) => ({
       pageIndex: idx,
       name: String(name),
@@ -1142,15 +1232,11 @@
     st.baseWidth = Math.min(920, Math.max(360, scrollEl.clientWidth - 48));
     mountPageCards();
 
-    q('[data-gs-track]').value = 'vocals';
-    audio.src = st.base + 'vocals.m4a' + revSuffix;
-    audio.load();
-
     if (existing) {
       applyLoadedGridData(existing);
       setStatus(`已载入现有网格跟谱（共 ${st.pages.length} 页 / ${st.measures.length} 小节 / ${st.timeline.length} 条时间）`);
     } else {
-      setStatus(`已载入 ${st.pages.length} 页原谱与导唱，上下滚动即可对每页独立画线`);
+      setStatus(`已载入 ${st.pages.length} 页原谱与合成合轨，上下滚动即可对每页独立画线`);
     }
 
     st.open = true;
