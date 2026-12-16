@@ -599,4 +599,684 @@
     } catch {}
     renderAnnotations();
   };
+
+  // ---------- 6. 高清动态简谱 MP4 视频导出（OfflineAudioContext + 1920x1080 Canvas + WebCodecs/mp4-muxer） ----------
+  const exportBtn = document.getElementById('exportVideoBtn');
+  if (exportBtn) {
+    const evDialog = document.createElement('dialog');
+    evDialog.className = 'export-video-dialog';
+    evDialog.innerHTML = `
+      <div class="ev-head">
+        <h2>导出高清动态简谱视频 (MP4)</h2>
+        <button type="button" class="ev-close" data-ev-close>关闭</button>
+      </div>
+      <div class="ev-group">
+        <p class="ev-group-title">音轨选择</p>
+        <label class="ev-radio" data-ev-opt="original">
+          <input type="radio" name="evTrack" value="original" checked>
+          <span>原唱（伴奏 + 人声）</span>
+        </label>
+        <label class="ev-radio" data-ev-opt="accompaniment">
+          <input type="radio" name="evTrack" value="accompaniment">
+          <span>纯伴奏（仅伴奏轨）</span>
+        </label>
+        <label class="ev-radio" data-ev-opt="vocals">
+          <input type="radio" name="evTrack" value="vocals">
+          <span>纯人声（仅导唱轨）</span>
+        </label>
+        <p class="ev-note" data-ev-tracknote>正在检测当前曲目可用音轨…</p>
+      </div>
+      <div class="ev-group">
+        <p class="ev-group-title">水印设置</p>
+        <label class="ev-radio">
+          <input type="radio" name="evWatermark" value="on" checked>
+          <span>有水印（视频正中央显示：小邓老师动态简谱）</span>
+        </label>
+        <label class="ev-radio">
+          <input type="radio" name="evWatermark" value="off">
+          <span>无水印</span>
+        </label>
+      </div>
+      <div class="ev-progress-wrap" data-ev-progwrap hidden>
+        <p class="ev-progress-text" data-ev-progtext>准备中…</p>
+        <div class="ev-progress-bar"><div class="ev-progress-fill" data-ev-progfill></div></div>
+      </div>
+      <div class="ev-actions">
+        <button type="button" class="ev-btn-primary" data-ev-start>选择保存位置并开始生成</button>
+        <button type="button" class="ev-btn-cancel" data-ev-cancel>取消</button>
+      </div>
+    `;
+    document.body.append(evDialog);
+
+    const eq = sel => evDialog.querySelector(sel);
+    const startBtn = eq('[data-ev-start]');
+    const cancelBtn = eq('[data-ev-cancel]');
+    const closeBtn = eq('[data-ev-close]');
+    const progWrap = eq('[data-ev-progwrap]');
+    const progText = eq('[data-ev-progtext]');
+    const progFill = eq('[data-ev-progfill]');
+    const trackNote = eq('[data-ev-tracknote]');
+
+    let exporting = false;
+    let exportCancelled = false;
+    let availTracks = { accUrl: '', vocUrl: '', hasAcc: false, hasVoc: false };
+
+    function setProgress(pct, text) {
+      progWrap.hidden = false;
+      const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+      progFill.style.width = clamped + '%';
+      progText.textContent = text;
+    }
+
+    function getSongTitleForFile() {
+      const raw = (typeof selectedSong !== 'undefined' && selectedSong?.title)
+        || document.querySelector('.song-heading h1')?.textContent
+        || '动态简谱';
+      return String(raw).trim().replace(/[\\/:*?"<>|]+/g, '_') || '动态简谱';
+    }
+
+    function getTrackUrls() {
+      const a0 = typeof audios !== 'undefined' && audios[0];
+      const a1 = typeof audios !== 'undefined' && audios[1];
+      let accUrl = (a0 && (a0.currentSrc || a0.src || a0.dataset?.pendingSrc)) || '';
+      let vocUrl = (a1 && (a1.currentSrc || a1.src || a1.dataset?.pendingSrc)) || '';
+      if (!accUrl || !vocUrl) {
+        const song = typeof selectedSong !== 'undefined' ? selectedSong : null;
+        const base = song ? (song.base || `library/${song.id}/`) : 'assets/';
+        const mk = typeof window.tjMediaUrl === 'function' && song
+          ? p => window.tjMediaUrl(p, song)
+          : p => p;
+        if (!accUrl) accUrl = mk(base + 'accompaniment.m4a');
+        if (!vocUrl) vocUrl = mk(base + 'vocals.m4a');
+      }
+      return { accUrl, vocUrl };
+    }
+
+    async function probeUrl(url) {
+      if (!url) return false;
+      try {
+        const r = await fetch(url, { method: 'HEAD' });
+        if (r.ok) return true;
+        if (r.status === 405) {
+          const r2 = await fetch(url, { headers: { Range: 'bytes=0-1' } });
+          return r2.ok || r2.status === 206;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    }
+
+    function setRadioEnabled(val, enabled) {
+      const lbl = eq(`[data-ev-opt="${val}"]`);
+      const inp = lbl?.querySelector('input');
+      if (!lbl || !inp) return;
+      inp.disabled = !enabled;
+      lbl.classList.toggle('is-disabled', !enabled);
+    }
+
+    async function detectTracks() {
+      trackNote.className = 'ev-note';
+      trackNote.textContent = '正在检测当前曲目可用音轨…';
+      startBtn.disabled = true;
+      const { accUrl, vocUrl } = getTrackUrls();
+      const [hasAcc, hasVoc] = await Promise.all([probeUrl(accUrl), probeUrl(vocUrl)]);
+      availTracks = { accUrl, vocUrl, hasAcc, hasVoc };
+
+      setRadioEnabled('original', hasAcc && hasVoc);
+      setRadioEnabled('accompaniment', hasAcc);
+      setRadioEnabled('vocals', hasVoc);
+
+      if (hasAcc && hasVoc) {
+        eq('input[name="evTrack"][value="original"]').checked = true;
+        trackNote.textContent = '伴奏与导唱音轨均已就绪，默认导出原唱合轨（1080p 30fps MP4）。';
+        startBtn.disabled = false;
+      } else if (hasAcc) {
+        eq('input[name="evTrack"][value="accompaniment"]').checked = true;
+        trackNote.className = 'ev-note is-warn';
+        trackNote.textContent = '当前曲目缺少导唱音轨，已自动切换为纯伴奏。';
+        startBtn.disabled = false;
+      } else if (hasVoc) {
+        eq('input[name="evTrack"][value="vocals"]').checked = true;
+        trackNote.className = 'ev-note is-warn';
+        trackNote.textContent = '当前曲目缺少伴奏音轨，已自动切换为纯人声。';
+        startBtn.disabled = false;
+      } else {
+        trackNote.className = 'ev-note is-warn';
+        trackNote.textContent = '未检测到可用音轨，请先确认歌曲已加载完成。';
+        startBtn.disabled = true;
+      }
+    }
+
+    function loadMp4Muxer() {
+      if (window.Mp4Muxer) return Promise.resolve(window.Mp4Muxer);
+      const cdns = [
+        'https://cdn.jsdelivr.net/npm/mp4-muxer@5.1.3/build/mp4-muxer.min.js',
+        'https://unpkg.com/mp4-muxer@5.1.3/build/mp4-muxer.min.js',
+      ];
+      return new Promise(resolve => {
+        let idx = 0;
+        const tryNext = () => {
+          if (idx >= cdns.length) { resolve(null); return; }
+          const s = document.createElement('script');
+          s.src = cdns[idx++];
+          s.async = true;
+          s.onload = () => resolve(window.Mp4Muxer || null);
+          s.onerror = () => { s.remove(); tryNext(); };
+          document.head.append(s);
+        };
+        tryNext();
+      });
+    }
+
+    function loadCorsImage(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = () => {
+          const fallback = new Image();
+          fallback.onload = () => resolve(fallback);
+          fallback.onerror = () => reject(new Error('谱面图片加载失败'));
+          fallback.src = src;
+        };
+        img.src = src;
+      });
+    }
+
+    async function collectScoreImages() {
+      const domImgs = Array.from(document.querySelectorAll('#scores .page img'));
+      if (!domImgs.length) throw new Error('当前页面没有已加载的简谱图片');
+      const loaded = [];
+      for (const el of domImgs) {
+        const src = el.currentSrc || el.src;
+        if (!src) continue;
+        loaded.push(await loadCorsImage(src));
+      }
+      if (!loaded.length) throw new Error('未找到可渲染的谱面图片');
+      return loaded;
+    }
+
+    async function buildMixedAudio(trackMode) {
+      const SR = 48000;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const tmpCtx = new AudioCtx({ sampleRate: SR });
+      try {
+        const fetchDecode = async url => {
+          const r = await fetch(url, { mode: 'cors' });
+          if (!r.ok) throw new Error('音轨下载失败 (' + r.status + ')');
+          const ab = await r.arrayBuffer();
+          return await tmpCtx.decodeAudioData(ab);
+        };
+        let accBuf = null, vocBuf = null;
+        if (trackMode === 'original') {
+          setProgress(5, '正在解码伴奏与人声音轨…');
+          [accBuf, vocBuf] = await Promise.all([fetchDecode(availTracks.accUrl), fetchDecode(availTracks.vocUrl)]);
+        } else if (trackMode === 'accompaniment') {
+          setProgress(5, '正在解码纯伴奏音轨…');
+          accBuf = await fetchDecode(availTracks.accUrl);
+        } else {
+          setProgress(5, '正在解码纯人声音轨…');
+          vocBuf = await fetchDecode(availTracks.vocUrl);
+        }
+        if (exportCancelled) throw new Error('CANCELLED');
+
+        const totalSec = Math.max(accBuf?.duration || 0, vocBuf?.duration || 0);
+        if (!totalSec || !Number.isFinite(totalSec)) throw new Error('音轨时长无效');
+
+        setProgress(12, '正在离线混音…');
+        const frameCount = Math.ceil(totalSec * SR);
+        const off = new OfflineAudioContext(2, frameCount, SR);
+
+        if (accBuf) {
+          const s = off.createBufferSource();
+          const g = off.createGain();
+          g.gain.value = trackMode === 'original' ? 0.92 : 1.0;
+          s.buffer = accBuf;
+          s.connect(g).connect(off.destination);
+          s.start(0);
+        }
+        if (vocBuf) {
+          const s = off.createBufferSource();
+          const g = off.createGain();
+          g.gain.value = trackMode === 'original' ? 0.85 : 1.0;
+          s.buffer = vocBuf;
+          s.connect(g).connect(off.destination);
+          s.start(0);
+        }
+        const rendered = await off.startRendering();
+        // Soft limiter to prevent clipping when mixing
+        for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+          const data = rendered.getChannelData(ch);
+          for (let i = 0; i < data.length; i++) {
+            if (data[i] > 0.98) data[i] = 0.98;
+            else if (data[i] < -0.98) data[i] = -0.98;
+          }
+        }
+        return rendered;
+      } finally {
+        tmpCtx.close().catch(() => {});
+      }
+    }
+
+    function createScoreRenderer(imgs, totalDuration, withWatermark) {
+      const W = 1920, H = 1080;
+      const canvas = document.createElement('canvas');
+      canvas.width = W;
+      canvas.height = H;
+      const ctx2d = canvas.getContext('2d', { alpha: false });
+
+      const scoreW = 1600;
+      const leftPad = Math.round((W - scoreW) / 2);
+      const topPad = 44;
+      const isStitchedV1 = typeof activeGrid !== 'undefined' && activeGrid && !activeGrid.perPage;
+      const pageGap = isStitchedV1 ? 0 : 24;
+
+      let cursorY = topPad;
+      const layout = imgs.map((img, idx) => {
+        const ratio = (img.naturalHeight || img.height || 1000) / (img.naturalWidth || img.width || 1000);
+        const h = Math.round(scoreW * ratio);
+        const item = { pageIndex: idx, img, left: leftPad, top: cursorY, width: scoreW, height: h };
+        cursorY += h + pageGap;
+        return item;
+      });
+      const stitchedTotalH = layout.reduce((s, p) => s + p.height, 0);
+      const totalCanvasH = cursorY + 120;
+      const maxScrollY = Math.max(0, totalCanvasH - H);
+
+      let currentScrollY = 0;
+      let targetScrollY = 0;
+      let lastRowKey = '';
+
+      function getSweepBoxAt(t) {
+        if (typeof activeGrid !== 'undefined' && activeGrid && typeof GridSweepEngine !== 'undefined') {
+          const cur = GridSweepEngine.stateAt(activeGrid, t, totalDuration);
+          if (!cur) return null;
+          if (activeGrid.perPage) {
+            const pg = layout[cur.pageIndex] || layout[0];
+            if (!pg) return null;
+            return {
+              rowKey: `g:${cur.pageIndex}:${cur.row}`,
+              x: pg.left + cur.x1 * pg.width,
+              y: pg.top + cur.y1 * pg.height,
+              w: cur.width * pg.width,
+              h: (cur.y2 - cur.y1) * pg.height,
+              edgeX: pg.left + cur.x * pg.width,
+            };
+          } else {
+            return {
+              rowKey: `g:0:${cur.row}`,
+              x: leftPad + cur.x1 * scoreW,
+              y: topPad + cur.y1 * stitchedTotalH,
+              w: cur.width * scoreW,
+              h: (cur.y2 - cur.y1) * stitchedTotalH,
+              edgeX: leftPad + cur.x * scoreW,
+            };
+          }
+        }
+        // Fallback for non-grid timeline / legacy events
+        let here = null;
+        if (typeof activeTimeline !== 'undefined' && activeTimeline && typeof TimelineEngine !== 'undefined') {
+          here = TimelineEngine.positionAt(activeTimeline, t);
+        } else if (typeof events !== 'undefined' && events.length && typeof scorePositionAt === 'function') {
+          here = scorePositionAt(events, t);
+        }
+        if (!here) return null;
+        const pg = layout[(here.page || 1) - 1] || layout[0];
+        if (!pg) return null;
+        const boxH = Math.max(36, (here.height || 0.06) * pg.height);
+        return {
+          rowKey: `f:${pg.pageIndex}:${Math.round((here.y || 0) * 50)}`,
+          x: pg.left + (here.x || 0) * pg.width,
+          y: pg.top + (here.y || 0) * pg.height,
+          w: 6,
+          h: boxH,
+          edgeX: pg.left + (here.x || 0) * pg.width,
+        };
+      }
+
+      function drawFrame(t, frameIndex) {
+        const box = getSweepBoxAt(t);
+        if (box && box.rowKey !== lastRowKey) {
+          lastRowKey = box.rowKey;
+          targetScrollY = Math.max(0, Math.min(maxScrollY, box.y - H * 0.30));
+          if (frameIndex === 0) currentScrollY = targetScrollY;
+        }
+        // Smooth vertical scroll easing
+        currentScrollY += (targetScrollY - currentScrollY) * 0.16;
+        if (Math.abs(targetScrollY - currentScrollY) < 0.5) currentScrollY = targetScrollY;
+
+        // 1. White canvas background
+        ctx2d.fillStyle = '#ffffff';
+        ctx2d.fillRect(0, 0, W, H);
+
+        // 2. Draw visible score pages
+        for (const pg of layout) {
+          const drawY = pg.top - currentScrollY;
+          if (drawY + pg.height < -10 || drawY > H + 10) continue;
+          ctx2d.drawImage(pg.img, pg.left, drawY, pg.width, pg.height);
+        }
+
+        // 3. Draw pink sweep highlight block
+        if (box) {
+          const sy = box.y - currentScrollY;
+          if (sy + box.h >= -10 && sy <= H + 10) {
+            ctx2d.save();
+            if (box.w > 2) {
+              const grad = ctx2d.createLinearGradient(box.x, sy, box.x + box.w, sy);
+              grad.addColorStop(0, 'rgba(244, 114, 182, 0.22)');
+              grad.addColorStop(1, 'rgba(236, 72, 153, 0.36)');
+              ctx2d.fillStyle = grad;
+              ctx2d.fillRect(box.x, sy, box.w, box.h);
+            }
+            ctx2d.fillStyle = '#ec4899';
+            ctx2d.fillRect(box.edgeX - 1.5, sy, 3.5, box.h);
+            ctx2d.restore();
+          }
+        }
+
+        // 4. Center non-occluding watermark (multiply + 0.14 alpha keeps black notes & pink sweep crisp)
+        if (withWatermark) {
+          ctx2d.save();
+          ctx2d.globalCompositeOperation = 'multiply';
+          ctx2d.globalAlpha = 0.14;
+          ctx2d.fillStyle = '#334155';
+          ctx2d.font = '700 84px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
+          ctx2d.textAlign = 'center';
+          ctx2d.textBaseline = 'middle';
+          ctx2d.fillText('小邓老师动态简谱', W / 2, H / 2);
+          ctx2d.restore();
+        }
+      }
+
+      return { canvas, drawFrame, width: W, height: H };
+    }
+
+    async function pickSupportedAvcCodec(width, height, fps) {
+      const candidates = ['avc1.640028', 'avc1.4d002a', 'avc1.420028', 'avc1.42001f'];
+      for (const codec of candidates) {
+        try {
+          const res = await VideoEncoder.isConfigSupported({
+            codec,
+            width,
+            height,
+            bitrate: 4_500_000,
+            framerate: fps,
+          });
+          if (res?.supported) return codec;
+        } catch {}
+      }
+      return null;
+    }
+
+    async function encodeWithWebCodecs(audioBuffer, renderer, Mp4Muxer) {
+      const FPS = 30;
+      const SR = audioBuffer.sampleRate;
+      const CH = audioBuffer.numberOfChannels;
+      const totalDuration = audioBuffer.duration;
+      const totalFrames = Math.ceil(totalDuration * FPS);
+
+      const avcCodec = await pickSupportedAvcCodec(renderer.width, renderer.height, FPS);
+      if (!avcCodec) throw new Error('NO_AVC_SUPPORT');
+
+      const muxer = new Mp4Muxer.Muxer({
+        target: new Mp4Muxer.ArrayBufferTarget(),
+        video: { codec: 'avc', width: renderer.width, height: renderer.height },
+        audio: { codec: 'aac', numberOfChannels: CH, sampleRate: SR },
+        fastStart: 'in-memory',
+      });
+
+      let encError = null;
+      const videoEncoder = new VideoEncoder({
+        output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+        error: e => { encError = e; },
+      });
+      videoEncoder.configure({
+        codec: avcCodec,
+        width: renderer.width,
+        height: renderer.height,
+        bitrate: 4_500_000,
+        framerate: FPS,
+      });
+
+      const audioEncoder = new AudioEncoder({
+        output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+        error: e => { encError = e; },
+      });
+      audioEncoder.configure({
+        codec: 'mp4a.40.2',
+        numberOfChannels: CH,
+        sampleRate: SR,
+        bitrate: 128_000,
+      });
+
+      try {
+        // 1. Encode full offline audio buffer in 4096-sample chunks
+        setProgress(16, '正在编码音频轨…');
+        const chunkLen = 4096;
+        const ch0 = audioBuffer.getChannelData(0);
+        const ch1 = CH > 1 ? audioBuffer.getChannelData(1) : ch0;
+        for (let offset = 0; offset < audioBuffer.length; offset += chunkLen) {
+          if (exportCancelled) throw new Error('CANCELLED');
+          if (encError) throw encError;
+          const n = Math.min(chunkLen, audioBuffer.length - offset);
+          const planar = new Float32Array(n * CH);
+          planar.set(ch0.subarray(offset, offset + n), 0);
+          if (CH > 1) planar.set(ch1.subarray(offset, offset + n), n);
+          const audioData = new AudioData({
+            format: 'f32-planar',
+            sampleRate: SR,
+            numberOfFrames: n,
+            numberOfChannels: CH,
+            timestamp: Math.round((offset / SR) * 1_000_000),
+            data: planar,
+          });
+          audioEncoder.encode(audioData);
+          audioData.close();
+          if (audioEncoder.encodeQueueSize > 20) {
+            await new Promise(r => setTimeout(r, 0));
+          }
+        }
+        await audioEncoder.flush();
+
+        // 2. Render & encode video frames at 30fps
+        const frameDurUs = Math.round(1_000_000 / FPS);
+        for (let f = 0; f < totalFrames; f++) {
+          if (exportCancelled) throw new Error('CANCELLED');
+          if (encError) throw encError;
+          const t = f / FPS;
+          renderer.drawFrame(t, f);
+          const vf = new VideoFrame(renderer.canvas, {
+            timestamp: Math.round(t * 1_000_000),
+            duration: frameDurUs,
+          });
+          videoEncoder.encode(vf, { keyFrame: f % (FPS * 2) === 0 });
+          vf.close();
+
+          if (f % 15 === 0 || f === totalFrames - 1) {
+            const pct = 20 + Math.round((f / totalFrames) * 76);
+            setProgress(pct, `正在合成视频：${pct}%`);
+            await new Promise(r => setTimeout(r, 0));
+          }
+          while (videoEncoder.encodeQueueSize > 8) {
+            if (exportCancelled) throw new Error('CANCELLED');
+            await new Promise(r => setTimeout(r, 4));
+          }
+        }
+        setProgress(97, '正在封装 MP4 文件…');
+        await videoEncoder.flush();
+        muxer.finalize();
+        return new Blob([muxer.target.buffer], { type: 'video/mp4' });
+      } finally {
+        try { if (videoEncoder.state !== 'closed') videoEncoder.close(); } catch {}
+        try { if (audioEncoder.state !== 'closed') audioEncoder.close(); } catch {}
+      }
+    }
+
+    async function encodeWithMediaRecorder(audioBuffer, renderer) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const playCtx = new AudioCtx({ sampleRate: audioBuffer.sampleRate });
+      const dest = playCtx.createMediaStreamDestination();
+      const src = playCtx.createBufferSource();
+      src.buffer = audioBuffer;
+      src.connect(dest);
+
+      const stream = new MediaStream([
+        ...renderer.canvas.captureStream(30).getVideoTracks(),
+        ...dest.stream.getAudioTracks(),
+      ]);
+      const mime = ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']
+        .find(m => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4_500_000 } : { videoBitsPerSecond: 4_500_000 });
+      const chunks = [];
+      rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+
+      const donePromise = new Promise((resolve, reject) => {
+        rec.onstop = () => resolve(new Blob(chunks, { type: mime || 'video/mp4' }));
+        rec.onerror = e => reject(e.error || new Error('录制失败'));
+      });
+
+      const totalSec = audioBuffer.duration;
+      const startTs = performance.now();
+      let frameIdx = 0;
+      rec.start(250);
+      src.start(0);
+
+      await new Promise((resolve, reject) => {
+        const tick = () => {
+          if (exportCancelled) {
+            try { src.stop(); } catch {}
+            try { rec.stop(); } catch {}
+            playCtx.close().catch(() => {});
+            reject(new Error('CANCELLED'));
+            return;
+          }
+          const elapsed = (performance.now() - startTs) / 1000;
+          renderer.drawFrame(Math.min(elapsed, totalSec), frameIdx++);
+          const pct = 20 + Math.min(76, Math.round((elapsed / totalSec) * 76));
+          setProgress(pct, `正在合成视频（兼容模式）：${pct}%`);
+          if (elapsed >= totalSec) {
+            try { src.stop(); } catch {}
+            try { rec.stop(); } catch {}
+            playCtx.close().catch(() => {});
+            resolve();
+            return;
+          }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      return await donePromise;
+    }
+
+    async function saveBlob(blob, fileHandle, filename) {
+      if (fileHandle) {
+        const writable = await fileHandle.createWritable();
+        try {
+          await writable.write(blob);
+          await writable.close();
+          return;
+        } catch (e) {
+          try { await writable.abort(); } catch {}
+          throw e;
+        }
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+
+    startBtn.onclick = async () => {
+      if (exporting) return;
+      const trackMode = eq('input[name="evTrack"]:checked')?.value || 'original';
+      const withWatermark = (eq('input[name="evWatermark"]:checked')?.value || 'on') === 'on';
+      const trackLabel = { original: '原唱', accompaniment: '纯伴奏', vocals: '纯人声' }[trackMode] || '原唱';
+      const wmLabel = withWatermark ? '有水印' : '无水印';
+      const filename = `${getSongTitleForFile()}-动态简谱-${trackLabel}-${wmLabel}.mp4`;
+
+      // Call native showSaveFilePicker synchronously inside user gesture
+      let fileHandle = null;
+      if (typeof window.showSaveFilePicker === 'function') {
+        try {
+          fileHandle = await window.showSaveFilePicker({
+            suggestedName: filename,
+            types: [{ description: 'MP4 视频', accept: { 'video/mp4': ['.mp4'] } }],
+          });
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+
+      exporting = true;
+      exportCancelled = false;
+      startBtn.disabled = true;
+      closeBtn.disabled = true;
+      evDialog.querySelectorAll('input[type="radio"]').forEach(i => { i.disabled = true; });
+      if (typeof pause === 'function') pause();
+
+      try {
+        setProgress(2, '正在加载谱面与合成引擎…');
+        const [imgs, muxerLib] = await Promise.all([collectScoreImages(), loadMp4Muxer()]);
+        if (exportCancelled) throw new Error('CANCELLED');
+
+        const audioBuffer = await buildMixedAudio(trackMode);
+        if (exportCancelled) throw new Error('CANCELLED');
+
+        const renderer = createScoreRenderer(imgs, audioBuffer.duration, withWatermark);
+        let blob = null;
+        if (typeof VideoEncoder === 'function' && typeof AudioEncoder === 'function' && muxerLib) {
+          try {
+            blob = await encodeWithWebCodecs(audioBuffer, renderer, muxerLib);
+          } catch (e) {
+            if (e && e.message === 'CANCELLED') throw e;
+            setProgress(20, '当前设备不支持硬件 MP4 编码，切换兼容模式合成…');
+            blob = await encodeWithMediaRecorder(audioBuffer, renderer);
+          }
+        } else {
+          blob = await encodeWithMediaRecorder(audioBuffer, renderer);
+        }
+
+        if (exportCancelled) throw new Error('CANCELLED');
+        setProgress(99, '正在写入本地文件…');
+        await saveBlob(blob, fileHandle, filename);
+        setProgress(100, `导出完成！文件：${filename}`);
+        if (typeof status === 'function') status(`高清视频导出完成：${filename}`);
+      } catch (e) {
+        if (e && e.message === 'CANCELLED') {
+          setProgress(0, '已取消导出');
+        } else {
+          setProgress(0, '导出失败：' + (e?.message || String(e)));
+        }
+      } finally {
+        exporting = false;
+        closeBtn.disabled = false;
+        detectTracks().catch(() => {});
+      }
+    };
+
+    cancelBtn.onclick = () => {
+      if (exporting) {
+        exportCancelled = true;
+        progText.textContent = '正在取消…';
+      } else {
+        evDialog.close();
+      }
+    };
+    closeBtn.onclick = () => { if (!exporting) evDialog.close(); };
+    evDialog.addEventListener('cancel', e => {
+      if (exporting) { e.preventDefault(); exportCancelled = true; }
+    });
+
+    exportBtn.onclick = () => {
+      progWrap.hidden = true;
+      progFill.style.width = '0%';
+      evDialog.showModal();
+      detectTracks();
+    };
+  }
 })();
