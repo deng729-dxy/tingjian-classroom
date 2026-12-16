@@ -1012,7 +1012,7 @@ aside,.library-list{scrollbar-width:thin;scrollbar-color:rgba(232,220,190,.25) t
 .gs-clock{font-variant-numeric:tabular-nums;font-size:12px;color:#cbd5e1;min-width:110px;white-space:nowrap}
 .gs-audio-bar select{background:#0f172a;color:#f1f5f9;border:1px solid rgba(255,255,255,.15);border-radius:7px;padding:5px 8px;font-size:12px;flex:none}
 
-.gs-panel{flex:none;width:350px;min-width:260px;max-width:600px;min-height:0;display:flex;flex-direction:column;background:#162033;overflow:hidden}
+.gs-panel{position:relative;inset:auto;padding:0;border:0;box-shadow:none;flex:none;width:350px;min-width:260px;max-width:600px;min-height:0;display:flex;flex-direction:column;background:#162033;overflow:hidden}
 .gs-panel-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.1)}
 .gs-panel-head h2{margin:0;font-size:15px;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gs-panel-head p{margin:3px 0 0;font-size:11px;color:#94a3b8}

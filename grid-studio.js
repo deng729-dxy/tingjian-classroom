@@ -25,7 +25,7 @@
 
         <div class="gs-resizer" data-gs-resizer title="按住左右拖动调节操作台宽度（260px ~ 600px）"></div>
 
-        <aside class="gs-panel" data-gs-panel>
+        <div class="gs-panel" data-gs-panel>
           <div class="gs-panel-head">
             <div>
               <h2 data-gs-title>制作跟谱</h2>
@@ -109,7 +109,7 @@
           </div>
 
           <div class="gs-status" data-gs-status>就绪</div>
-        </aside>
+        </div>
       </div>
 
       <footer class="gs-audio-bar">
