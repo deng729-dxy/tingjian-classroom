@@ -959,6 +959,7 @@ aside,.library-list{scrollbar-width:thin;scrollbar-color:rgba(232,220,190,.25) t
 .gs-canvas-scroll.shift-pan-ready,.gs-canvas-scroll.shift-pan-ready *{cursor:grab!important}
 .gs-canvas-scroll.is-panning,.gs-canvas-scroll.is-panning *{cursor:grabbing!important;user-select:none!important}
 .gs-score-canvas{position:relative;width:880px;max-width:none;margin:0 auto;background:#fff;border-radius:10px;overflow:hidden;user-select:none;box-shadow:0 14px 40px rgba(0,0,0,.5)}
+.gs-score-canvas>img{display:block;width:100%;height:auto;max-width:none;pointer-events:none}
 .gs-resizer{
   flex:none;width:6px;cursor:col-resize;background:#1a2740;
   border-left:1px solid rgba(255,255,255,.12);border-right:1px solid rgba(255,255,255,.08);

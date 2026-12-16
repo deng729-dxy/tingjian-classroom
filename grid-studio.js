@@ -169,8 +169,8 @@
   function applyZoom(newZoom, pivotClientX, pivotClientY) {
     const oldZoom = st.zoom;
     st.zoom = Math.max(0.5, Math.min(3.0, Math.round(newZoom * 20) / 20));
-    const avail = Math.max(360, scrollEl.clientWidth - 48);
-    if (!st.baseWidth || oldZoom === 1) st.baseWidth = Math.min(920, avail);
+    const avail = Math.max(240, scrollEl.clientWidth - 48);
+    if (!st.baseWidth || oldZoom === 1 || st.zoom === 1) st.baseWidth = Math.min(920, avail);
     const targetW = Math.round(st.baseWidth * st.zoom);
 
     let relX = 0.5, relY = 0.5, rectBefore = null;
@@ -183,6 +183,7 @@
     }
 
     pagesStackEl.style.width = targetW + 'px';
+    pagesStackEl.style.margin = targetW > avail ? '0' : '0 auto';
     st.pages.forEach(p => {
       if (p.dom?.canvas) p.dom.canvas.style.width = targetW + 'px';
     });
@@ -195,6 +196,18 @@
       scrollEl.scrollLeft += (rectAfter.left + relX * rectAfter.width) - pivotClientX;
       scrollEl.scrollTop += (rectAfter.top + relY * rectAfter.height) - pivotClientY;
     }
+  }
+
+  // Keep 100% zoom fitted inside left stage when panel splitter is dragged or window resizes
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => {
+      if (!st.open) return;
+      const avail = Math.max(240, scrollEl.clientWidth - 48);
+      if (st.zoom === 1) {
+        st.baseWidth = Math.min(920, avail);
+      }
+      applyZoom(st.zoom);
+    }).observe(scrollEl);
   }
 
   // Ctrl+Wheel zooms ONLY score pages (50%~300%); Shift+Wheel scrolls horizontally
@@ -1058,6 +1071,17 @@
 
   document.addEventListener('keydown', e => {
     if (!st.open) return;
+    if ((e.ctrlKey || e.metaKey) && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '_' || e.key === '0')) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === '0') {
+        st.baseWidth = Math.min(920, Math.max(240, scrollEl.clientWidth - 48));
+        applyZoom(1);
+      } else {
+        applyZoom(st.zoom + (e.key === '-' || e.key === '_' ? -0.15 : 0.15));
+      }
+      return;
+    }
     if (e.code === 'Escape' && st.step === 2 && st.batchMode && st.batchPending) {
       e.preventDefault();
       e.stopPropagation();

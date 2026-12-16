@@ -3,7 +3,7 @@
 // 换歌回来、断网、Pages 缓存过期时都不再重新下载。
 // 资源与音频分开版本：升级脚本缓存时不必让用户重下几十兆音频。
 const AUDIO_VERSION = 'v4';
-const ASSET_VERSION = 'v12';
+const ASSET_VERSION = 'v13';
 const AUDIO = 'tj-audio-' + AUDIO_VERSION;
 const ASSET = 'tj-asset-' + ASSET_VERSION;
 const DEV = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(self.location.hostname);
