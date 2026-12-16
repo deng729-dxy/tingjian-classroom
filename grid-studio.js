@@ -1,6 +1,8 @@
-// 听见声乐课堂 · 内置教师端「制作跟谱」工作台（网格切小节 + 批量标时间 + 粉色扫色预览 + 一键保存同步）
+// 听见声乐课堂 · 内置教师端「制作跟谱」工作台（上下连续滚动 + 每页独立画线 + 批量标时间 + 一键同步到当前播放器）
 (function () {
   'use strict';
+
+  const LS_PREFIX = 'tj_grid_timeline_';
 
   const dialog = document.createElement('dialog');
   dialog.className = 'grid-studio-dialog';
@@ -8,19 +10,8 @@
     <div class="gs-root">
       <div class="gs-main">
         <div class="gs-stage-col">
-          <div class="gs-page-tabs" data-gs-pagetabs></div>
           <div class="gs-canvas-scroll" data-gs-scroll>
-            <div class="gs-score-canvas" data-gs-canvas>
-              <div class="gs-stitched-images"><img data-gs-pageimg alt="简谱页"></div>
-              <div class="gs-layer gs-measures-layer" data-gs-measures></div>
-              <div class="gs-layer gs-sweep-layer"><div class="gs-sweep-block" data-gs-sweep hidden></div></div>
-              <div class="gs-layer gs-lines-layer" data-gs-lines></div>
-              <div class="gs-layer gs-ghost-layer">
-                <div class="gs-ghost h" data-gs-gh></div>
-                <div class="gs-ghost vb" data-gs-gvb></div>
-                <div class="gs-ghost vs" data-gs-gvs></div>
-              </div>
-            </div>
+            <div class="gs-pages-stack" data-gs-pages></div>
           </div>
         </div>
 
@@ -30,7 +21,7 @@
           <div class="gs-panel-head">
             <div>
               <h2 data-gs-title>制作跟谱</h2>
-              <p>网格切小节 · 批量标时间 · 粉色扫色</p>
+              <p>上下连续滚动 · 每页独立画线 · 同步播放器</p>
             </div>
             <button type="button" class="gs-btn" data-gs-close>关闭</button>
           </div>
@@ -51,20 +42,20 @@
                   <button type="button" class="gs-btn" data-gs-draw="v-short">画小节短竖线</button>
                   <button type="button" class="gs-btn" data-gs-draw="select">选中/查看格子</button>
                 </div>
-                <p class="gs-hint">• 点击线条选中：<kbd>W</kbd>/<kbd>S</kbd> 调横线，<kbd>A</kbd>/<kbd>D</kbd> 调竖线（配 <kbd>Shift</kbd> 大步微调）。<br>• 按 <kbd>Delete</kbd> 或<strong>右键线条</strong>直接删除。<br>• <kbd>Ctrl</kbd>+滚轮缩放谱面，<kbd>Shift</kbd>+滚轮/左键拖动平移谱面。</p>
+                <p class="gs-hint">• 滚轮可上下连续浏览全部谱页，每页各自独立画线（边界竖线互不干扰）。<br>• 点击线条选中：<kbd>W</kbd>/<kbd>S</kbd> 调横线，<kbd>A</kbd>/<kbd>D</kbd> 调竖线（配 <kbd>Shift</kbd> 大步），<kbd>Delete</kbd> 或<strong>右键</strong>删除。<br>• <kbd>Ctrl</kbd>+滚轮缩放谱面，<kbd>Shift</kbd>+滚轮/左键拖动平移谱面。</p>
               </div>
 
               <div class="gs-card">
                 <h3>小节网格 <small data-gs-mstats>0 个小节</small></h3>
                 <div class="gs-btn-row">
                   <button type="button" class="gs-btn danger" data-gs-delline disabled>删除选中线</button>
-                  <button type="button" class="gs-btn danger" data-gs-cleargrid>清空本页线条</button>
+                  <button type="button" class="gs-btn danger" data-gs-cleargrid>清空全部线条</button>
                 </div>
-                <p class="gs-hint" data-gs-selinfo>画好至少 2 条横线后自动生成全部小节格子。</p>
+                <p class="gs-hint" data-gs-selinfo>画好至少 2 条横线后自动生成全部小节格子（跨页自动连续编号）。</p>
               </div>
 
               <div class="gs-card">
-                <h3>导入已有方案 <small>兼容 studio.html</small></h3>
+                <h3>导入已有方案 <small>支持 v1 / v2 JSON</small></h3>
                 <label class="gs-btn" style="width:100%;cursor:pointer">导入已有 JSON 文件<input type="file" accept=".json,application/json" data-gs-import hidden></label>
               </div>
             </div>
@@ -77,7 +68,7 @@
                   <span>开启「批量自动标注」（两步：点起点格 → 点终点格）</span>
                 </label>
                 <div class="gs-batch-banner" data-gs-batchbanner hidden></div>
-                <p class="gs-hint" data-gs-markhint>当前为<strong>手动逐格标注</strong>：播放音频时点击对应小节即记录起点（同一小节可重复点击以支持反复/跳房子）。</p>
+                <p class="gs-hint" data-gs-markhint>当前为<strong>手动逐格标注</strong>：播放音频时点击对应小节即记录起点（支持跨页、反复/跳房子多次点击）。</p>
                 <div class="gs-btn-row" style="margin-top:8px">
                   <button type="button" class="gs-btn teal" data-gs-lastend disabled>记录末尾结束时间</button>
                   <button type="button" class="gs-btn" data-gs-undo disabled>撤销</button>
@@ -94,16 +85,17 @@
             <div data-gs-pane="3" class="gs-pane" hidden>
               <div class="gs-card">
                 <h3>粉色扫色预览</h3>
-                <p class="gs-hint" style="margin-top:0">辅助网格已隐藏。按 <kbd>Space</kbd> 或下方按钮播放，验证扫色与自动滚屏效果。</p>
+                <p class="gs-hint" style="margin-top:0">辅助网格已隐藏。按 <kbd>Space</kbd> 或下方按钮播放，验证跨页扫色与自动滚屏效果。</p>
                 <button type="button" class="gs-btn pink" data-gs-fromstart style="width:100%;margin-top:8px">从头预览播放</button>
                 <p class="gs-hint" data-gs-now>当前播放小节：—</p>
               </div>
 
               <div class="gs-card">
-                <h3>保存并发布</h3>
-                <button type="button" class="gs-btn primary" data-gs-save style="width:100%;padding:10px">保存并同步公开课堂</button>
+                <h3>应用与导出</h3>
+                <button type="button" class="gs-btn primary" data-gs-apply style="width:100%;padding:10px">同步应用到当前播放器</button>
+                <p class="gs-hint" style="margin-top:6px">立即写入当前曲目与本地缓存，关闭后主站直接按新小节扫色；同时自动保存服务端。</p>
                 <div class="gs-grid-2" style="margin-top:8px">
-                  <button type="button" class="gs-btn" data-gs-export>导出 JSON 备份</button>
+                  <button type="button" class="gs-btn" data-gs-export>导出 JSON</button>
                   <label class="gs-btn" style="cursor:pointer">导入 JSON<input type="file" accept=".json,application/json" data-gs-import3 hidden></label>
                 </div>
               </div>
@@ -145,23 +137,16 @@
   const q = sel => dialog.querySelector(sel);
   const audio = q('[data-gs-audio]');
   const scrollEl = q('[data-gs-scroll]');
-  const canvasEl = q('[data-gs-canvas]');
-  const pageTabsEl = q('[data-gs-pagetabs]');
-  const pageImgEl = q('[data-gs-pageimg]');
-  const measuresEl = q('[data-gs-measures]');
-  const linesEl = q('[data-gs-lines]');
-  const sweepEl = q('[data-gs-sweep]');
-  const gh = q('[data-gs-gh]'), gvb = q('[data-gs-gvb]'), gvs = q('[data-gs-gvs]');
+  const pagesStackEl = q('[data-gs-pages]');
 
   const st = {
     open: false,
     song: null,
     base: '',
-    pages: [], // [{ pageIndex, name, url, naturalWidth, naturalHeight, hLines, boundLines, vLines, zoom, scrollLeft, scrollTop }]
-    currentPageIndex: 0,
+    pages: [], // [{ pageIndex, name, url, naturalWidth, naturalHeight, hLines, boundLines, vLines, dom: { card, canvas, img, measuresEl, linesEl, sweepEl, gh, gvb, gvs, metaEl } }]
     step: 1,
     drawMode: 'h-line',
-    selectedLine: null,
+    selectedLine: null, // { pageIndex, kind, id }
     measures: [],
     timeline: [],
     undoStack: [],
@@ -177,121 +162,42 @@
     panelWidth: 350,
   };
 
-  function getCurPage() {
-    return st.pages[st.currentPageIndex] || null;
-  }
-
-  function createPageObj(idx, name, url) {
-    return {
-      pageIndex: idx,
-      name: String(name || ('page-' + (idx + 1) + '.jpg')),
-      url: url || '',
-      naturalWidth: 0,
-      naturalHeight: 0,
-      hLines: [],
-      boundLines: [],
-      vLines: [],
-      zoom: 1,
-      scrollLeft: 0,
-      scrollTop: 0,
-    };
-  }
-
-  pageImgEl.addEventListener('load', () => {
-    const p = getCurPage();
-    if (p) {
-      if (pageImgEl.naturalWidth) p.naturalWidth = pageImgEl.naturalWidth;
-      if (pageImgEl.naturalHeight) p.naturalHeight = pageImgEl.naturalHeight;
-    }
-  });
-
-  function renderPageTabs() {
-    if (!pageTabsEl) return;
-    pageTabsEl.replaceChildren();
-    if (!st.pages.length) return;
-    st.pages.forEach((p, idx) => {
-      const pMs = st.measures.filter(m => m.pageIndex === idx);
-      const rangeText = pMs.length ? ` (${pMs[0].id}-${pMs[pMs.length - 1].id})` : '';
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'gs-page-tab' + (idx === st.currentPageIndex ? ' active' : '');
-      btn.textContent = `第 ${idx + 1} 页${rangeText}`;
-      btn.title = p.name;
-      btn.onclick = () => switchPage(idx);
-      pageTabsEl.append(btn);
-    });
-    const info = document.createElement('span');
-    info.className = 'gs-page-info';
-    info.textContent = `第 ${st.currentPageIndex + 1} / ${st.pages.length} 页 · 共 ${st.measures.length} 小节`;
-    pageTabsEl.append(info);
-  }
-
-  function switchPage(targetIndex, opts) {
-    if (!st.pages.length) return;
-    const nextIdx = Math.max(0, Math.min(st.pages.length - 1, targetIndex));
-    const prev = getCurPage();
-    if (prev && prev.pageIndex !== nextIdx) {
-      prev.zoom = st.zoom;
-      prev.scrollLeft = scrollEl.scrollLeft;
-      prev.scrollTop = scrollEl.scrollTop;
-    }
-    st.currentPageIndex = nextIdx;
-    st.selectedLine = null;
-    hideGhosts();
-
-    const cur = getCurPage();
-    if (cur) {
-      if (pageImgEl.getAttribute('src') !== cur.url) {
-        pageImgEl.src = cur.url;
-      }
-      pageImgEl.alt = cur.name;
-      applyZoom(cur.zoom || 1);
-      if (!(opts && opts.skipScrollRestore)) {
-        const sL = cur.scrollLeft || 0, sT = cur.scrollTop || 0;
-        scrollEl.scrollLeft = sL;
-        scrollEl.scrollTop = sT;
-        requestAnimationFrame(() => {
-          if (st.currentPageIndex === nextIdx) {
-            scrollEl.scrollLeft = sL;
-            scrollEl.scrollTop = sT;
-          }
-        });
-      }
-    }
-    renderPageTabs();
-    renderAll();
+  function getPage(idx) {
+    return st.pages[idx] || null;
   }
 
   function applyZoom(newZoom, pivotClientX, pivotClientY) {
     const oldZoom = st.zoom;
     st.zoom = Math.max(0.5, Math.min(3.0, Math.round(newZoom * 20) / 20));
-    const cur = getCurPage();
-    if (cur) cur.zoom = st.zoom;
     const avail = Math.max(360, scrollEl.clientWidth - 48);
     if (!st.baseWidth || oldZoom === 1) st.baseWidth = Math.min(920, avail);
     const targetW = Math.round(st.baseWidth * st.zoom);
 
-    // Keep mouse focal point steady when zooming with Ctrl+Wheel
     let relX = 0.5, relY = 0.5, rectBefore = null;
     if (Number.isFinite(pivotClientX) && Number.isFinite(pivotClientY)) {
-      rectBefore = canvasEl.getBoundingClientRect();
+      rectBefore = pagesStackEl.getBoundingClientRect();
       if (rectBefore.width > 0 && rectBefore.height > 0) {
         relX = (pivotClientX - rectBefore.left) / rectBefore.width;
         relY = (pivotClientY - rectBefore.top) / rectBefore.height;
       }
     }
-    canvasEl.style.width = targetW + 'px';
+
+    pagesStackEl.style.width = targetW + 'px';
+    st.pages.forEach(p => {
+      if (p.dom?.canvas) p.dom.canvas.style.width = targetW + 'px';
+    });
+
     const zBtn = q('[data-gs-zoom-reset]');
     if (zBtn) zBtn.textContent = Math.round(st.zoom * 100) + '%';
 
     if (rectBefore) {
-      const rectAfter = canvasEl.getBoundingClientRect();
+      const rectAfter = pagesStackEl.getBoundingClientRect();
       scrollEl.scrollLeft += (rectAfter.left + relX * rectAfter.width) - pivotClientX;
       scrollEl.scrollTop += (rectAfter.top + relY * rectAfter.height) - pivotClientY;
     }
   }
 
-  // Ctrl+Wheel zooms ONLY score canvas (50%~300%); Shift+Wheel scrolls horizontally
+  // Ctrl+Wheel zooms ONLY score pages (50%~300%); Shift+Wheel scrolls horizontally
   scrollEl.addEventListener('wheel', e => {
     if (!st.open) return;
     if (e.ctrlKey) {
@@ -307,7 +213,6 @@
     }
   }, { passive: false });
 
-  // Prevent Ctrl+Wheel on right panel from zooming the whole browser page
   dialog.addEventListener('wheel', e => {
     if (!st.open || !e.ctrlKey) return;
     if (e.target.closest('[data-gs-scroll]')) return;
@@ -399,14 +304,147 @@
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
   }
 
-  function sortedH(p) { const pg = p || getCurPage(); return pg ? pg.hLines.slice().sort((a, b) => a.y - b.y) : []; }
-  function sortedVB(p) { const pg = p || getCurPage(); return pg ? pg.boundLines.slice().sort((a, b) => a.x - b.x) : []; }
-  function bandAtY(y, p) {
+  function sortedH(p) { return p ? p.hLines.slice().sort((a, b) => a.y - b.y) : []; }
+  function sortedVB(p) { return p ? p.boundLines.slice().sort((a, b) => a.x - b.x) : []; }
+  function bandAtY(p, y) {
     const hs = sortedH(p);
     for (let r = 0; r < hs.length - 1; r++) {
       if (y >= hs[r].y && y <= hs[r + 1].y) return { row: r, top: hs[r], bottom: hs[r + 1] };
     }
     return null;
+  }
+
+  function hideAllGhosts() {
+    st.pages.forEach(p => {
+      if (p.dom) p.dom.gh.style.display = p.dom.gvb.style.display = p.dom.gvs.style.display = 'none';
+    });
+  }
+
+  function createPageCard(p) {
+    const card = document.createElement('div');
+    card.className = 'gs-page-card';
+    card.dataset.pageIndex = String(p.pageIndex);
+
+    const head = document.createElement('div');
+    head.className = 'gs-page-head';
+    const title = document.createElement('span');
+    title.className = 'gs-page-title';
+    title.textContent = `第 ${p.pageIndex + 1} 页 · ${p.name}`;
+    const metaEl = document.createElement('span');
+    metaEl.className = 'gs-page-meta';
+    metaEl.textContent = '0 小节';
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'gs-btn danger gs-page-clear';
+    clearBtn.textContent = '清空本页线条';
+    clearBtn.onclick = e => {
+      e.stopPropagation();
+      if (!window.confirm(`确认清空第 ${p.pageIndex + 1} 页的全部线条？（不影响其他页）`)) return;
+      p.hLines = []; p.boundLines = []; p.vLines = [];
+      if (st.selectedLine?.pageIndex === p.pageIndex) st.selectedLine = null;
+      recomputeMeasures();
+      setStatus(`已清空第 ${p.pageIndex + 1} 页线条`);
+    };
+    head.append(title, metaEl, clearBtn);
+
+    const canvas = document.createElement('div');
+    canvas.className = 'gs-score-canvas';
+    canvas.style.width = Math.round(st.baseWidth * st.zoom) + 'px';
+
+    const img = document.createElement('img');
+    img.src = p.url;
+    img.alt = p.name;
+    img.addEventListener('load', () => {
+      if (img.naturalWidth) p.naturalWidth = img.naturalWidth;
+      if (img.naturalHeight) p.naturalHeight = img.naturalHeight;
+    });
+
+    const measuresEl = document.createElement('div');
+    measuresEl.className = 'gs-layer gs-measures-layer';
+
+    const sweepLayer = document.createElement('div');
+    sweepLayer.className = 'gs-layer gs-sweep-layer';
+    const sweepEl = document.createElement('div');
+    sweepEl.className = 'gs-sweep-block';
+    sweepEl.hidden = true;
+    sweepLayer.append(sweepEl);
+
+    const linesEl = document.createElement('div');
+    linesEl.className = 'gs-layer gs-lines-layer';
+
+    const ghostLayer = document.createElement('div');
+    ghostLayer.className = 'gs-layer gs-ghost-layer';
+    const gh = document.createElement('div'); gh.className = 'gs-ghost h';
+    const gvb = document.createElement('div'); gvb.className = 'gs-ghost vb';
+    const gvs = document.createElement('div'); gvs.className = 'gs-ghost vs';
+    ghostLayer.append(gh, gvb, gvs);
+
+    canvas.append(img, measuresEl, sweepLayer, linesEl, ghostLayer);
+    card.append(head, canvas);
+
+    canvas.addEventListener('pointermove', e => {
+      if (st.step !== 1 || st.drawMode === 'select') { hideAllGhosts(); return; }
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = clamp((e.clientX - rect.left) / rect.width);
+      const y = clamp((e.clientY - rect.top) / rect.height);
+      hideAllGhosts();
+      if (st.drawMode === 'h-line') {
+        gh.style.top = (y * 100) + '%'; gh.style.display = 'block';
+      } else if (st.drawMode === 'v-bound') {
+        gvb.style.left = (x * 100) + '%'; gvb.style.display = 'block';
+      } else if (st.drawMode === 'v-short') {
+        const b = bandAtY(p, y);
+        if (b) {
+          gvs.style.left = (x * 100) + '%';
+          gvs.style.top = (b.top.y * 100) + '%';
+          gvs.style.height = ((b.bottom.y - b.top.y) * 100) + '%';
+          gvs.style.display = 'block';
+        }
+      }
+    });
+    canvas.addEventListener('pointerleave', () => {
+      gh.style.display = gvb.style.display = gvs.style.display = 'none';
+    });
+    canvas.addEventListener('click', e => {
+      if (st.step !== 1) return;
+      if (st.drawMode === 'select') { st.selectedLine = null; renderAll(); return; }
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = r4(clamp((e.clientX - rect.left) / rect.width));
+      const y = r4(clamp((e.clientY - rect.top) / rect.height));
+      if (st.drawMode === 'h-line') {
+        const id = 'h-' + (st.nextLineId++);
+        p.hLines.push({ id, y });
+        st.selectedLine = { pageIndex: p.pageIndex, kind: 'h', id };
+        recomputeMeasures();
+        setStatus(`第 ${p.pageIndex + 1} 页已画横线（全曲共 ${st.measures.length} 小节）`);
+      } else if (st.drawMode === 'v-bound') {
+        const id = 'vb-' + (st.nextLineId++);
+        p.boundLines.push({ id, x });
+        st.selectedLine = { pageIndex: p.pageIndex, kind: 'vb', id };
+        recomputeMeasures();
+        setStatus(`第 ${p.pageIndex + 1} 页已画边界竖线（全曲共 ${st.measures.length} 小节）`);
+      } else if (st.drawMode === 'v-short') {
+        const b = bandAtY(p, y);
+        if (!b) { setStatus(`请先在第 ${p.pageIndex + 1} 页画该行的上下两条横线，再画行内小节短竖线`); return; }
+        const id = 'vs-' + (st.nextLineId++);
+        p.vLines.push({ id, topId: b.top.id, bottomId: b.bottom.id, x });
+        st.selectedLine = { pageIndex: p.pageIndex, kind: 'vs', id };
+        recomputeMeasures();
+        setStatus(`第 ${p.pageIndex + 1} 页第 ${b.row + 1} 行已添加短竖线（全曲共 ${st.measures.length} 小节）`);
+      }
+    });
+
+    p.dom = { card, head, canvas, img, measuresEl, linesEl, sweepEl, gh, gvb, gvs, metaEl };
+    return card;
+  }
+
+  function mountPageCards() {
+    pagesStackEl.replaceChildren();
+    st.pages.forEach(p => {
+      pagesStackEl.append(createPageCard(p));
+    });
   }
 
   function recomputeMeasures() {
@@ -437,145 +475,124 @@
       }
     }
     st.measures = list;
-    renderPageTabs();
     renderAll();
   }
 
   function renderAll() {
-    const curPage = getCurPage();
-    linesEl.replaceChildren();
-    if (curPage) {
-      const hs = sortedH(curPage), hMap = new Map(hs.map(h => [h.id, h]));
-      for (const h of hs) {
-        const el = document.createElement('div');
-        el.className = 'gs-line h-line' + (st.selectedLine?.kind === 'h' && st.selectedLine.id === h.id ? ' is-selected' : '');
-        el.style.top = (h.y * 100) + '%';
-        bindLine(el, 'h', h.id);
-        linesEl.append(el);
-      }
-      for (const vb of sortedVB(curPage)) {
-        const el = document.createElement('div');
-        el.className = 'gs-line v-bound' + (st.selectedLine?.kind === 'vb' && st.selectedLine.id === vb.id ? ' is-selected' : '');
-        el.style.left = (vb.x * 100) + '%';
-        bindLine(el, 'vb', vb.id);
-        linesEl.append(el);
-      }
-      for (const vs of curPage.vLines) {
-        const t = hMap.get(vs.topId), b = hMap.get(vs.bottomId);
-        if (!t || !b) continue;
-        const y1 = Math.min(t.y, b.y), y2 = Math.max(t.y, b.y);
-        const el = document.createElement('div');
-        el.className = 'gs-line v-short' + (st.selectedLine?.kind === 'vs' && st.selectedLine.id === vs.id ? ' is-selected' : '');
-        el.style.left = (vs.x * 100) + '%';
-        el.style.top = (y1 * 100) + '%';
-        el.style.height = ((y2 - y1) * 100) + '%';
-        bindLine(el, 'vs', vs.id);
-        linesEl.append(el);
-      }
-    }
-
-    measuresEl.replaceChildren();
     const seqMap = new Map();
     st.timeline.forEach(item => {
       if (!seqMap.has(item.measureId)) seqMap.set(item.measureId, []);
       seqMap.get(item.measureId).push(item.seq);
     });
-    const pageMeasures = st.measures.filter(m => m.pageIndex === st.currentPageIndex);
-    for (const m of pageMeasures) {
-      const box = document.createElement('div');
-      const seqs = seqMap.get(m.id) || [];
-      const isBatch = st.batchPending && st.batchPending.measureId === m.id;
-      box.className = 'gs-measure'
-        + (st.drawMode === 'select' ? ' allow-hover' : '')
-        + (seqs.length ? ' is-timed' : '')
-        + (isBatch ? ' is-batch-start' : '');
-      box.style.left = (m.x1 * 100) + '%';
-      box.style.top = (m.y1 * 100) + '%';
-      box.style.width = ((m.x2 - m.x1) * 100) + '%';
-      box.style.height = ((m.y2 - m.y1) * 100) + '%';
-      const idEl = document.createElement('span');
-      idEl.className = 'gs-mid';
-      idEl.textContent = String(m.id);
-      box.append(idEl);
-      if (seqs.length) {
-        const sw = document.createElement('div');
-        sw.className = 'gs-mseqs';
-        seqs.forEach(s => { const c = document.createElement('span'); c.className = 'gs-chip'; c.textContent = '#' + s; sw.append(c); });
-        box.append(sw);
-      }
-      box.onclick = e => { if (st.step !== 2) return; e.stopPropagation(); onMeasureClick(m); };
-      measuresEl.append(box);
-    }
 
-    const hCnt = curPage ? curPage.hLines.length : 0;
-    const vbCnt = curPage ? curPage.boundLines.length : 0;
-    const vsCnt = curPage ? curPage.vLines.length : 0;
-    q('[data-gs-linestats]').textContent = `本页 ${hCnt} 横 / ${vbCnt} 边界 / ${vsCnt} 短竖`;
-    q('[data-gs-mstats]').textContent = `全曲 ${st.measures.length} 小节（本页 ${pageMeasures.length}）`;
+    let totalH = 0, totalVB = 0, totalVS = 0;
+    st.pages.forEach(p => {
+      if (!p.dom) return;
+      totalH += p.hLines.length;
+      totalVB += p.boundLines.length;
+      totalVS += p.vLines.length;
+
+      const { linesEl, measuresEl, metaEl } = p.dom;
+      linesEl.replaceChildren();
+      const hs = sortedH(p), hMap = new Map(hs.map(h => [h.id, h]));
+      for (const h of hs) {
+        const el = document.createElement('div');
+        const isSel = st.selectedLine?.pageIndex === p.pageIndex && st.selectedLine.kind === 'h' && st.selectedLine.id === h.id;
+        el.className = 'gs-line h-line' + (isSel ? ' is-selected' : '');
+        el.style.top = (h.y * 100) + '%';
+        bindLine(el, p.pageIndex, 'h', h.id);
+        linesEl.append(el);
+      }
+      for (const vb of sortedVB(p)) {
+        const el = document.createElement('div');
+        const isSel = st.selectedLine?.pageIndex === p.pageIndex && st.selectedLine.kind === 'vb' && st.selectedLine.id === vb.id;
+        el.className = 'gs-line v-bound' + (isSel ? ' is-selected' : '');
+        el.style.left = (vb.x * 100) + '%';
+        bindLine(el, p.pageIndex, 'vb', vb.id);
+        linesEl.append(el);
+      }
+      for (const vs of p.vLines) {
+        const t = hMap.get(vs.topId), b = hMap.get(vs.bottomId);
+        if (!t || !b) continue;
+        const y1 = Math.min(t.y, b.y), y2 = Math.max(t.y, b.y);
+        const el = document.createElement('div');
+        const isSel = st.selectedLine?.pageIndex === p.pageIndex && st.selectedLine.kind === 'vs' && st.selectedLine.id === vs.id;
+        el.className = 'gs-line v-short' + (isSel ? ' is-selected' : '');
+        el.style.left = (vs.x * 100) + '%';
+        el.style.top = (y1 * 100) + '%';
+        el.style.height = ((y2 - y1) * 100) + '%';
+        bindLine(el, p.pageIndex, 'vs', vs.id);
+        linesEl.append(el);
+      }
+
+      measuresEl.replaceChildren();
+      const pMs = st.measures.filter(m => m.pageIndex === p.pageIndex);
+      for (const m of pMs) {
+        const box = document.createElement('div');
+        const seqs = seqMap.get(m.id) || [];
+        const isBatch = st.batchPending && st.batchPending.measureId === m.id;
+        box.className = 'gs-measure'
+          + (st.drawMode === 'select' ? ' allow-hover' : '')
+          + (seqs.length ? ' is-timed' : '')
+          + (isBatch ? ' is-batch-start' : '');
+        box.style.left = (m.x1 * 100) + '%';
+        box.style.top = (m.y1 * 100) + '%';
+        box.style.width = ((m.x2 - m.x1) * 100) + '%';
+        box.style.height = ((m.y2 - m.y1) * 100) + '%';
+        const idEl = document.createElement('span');
+        idEl.className = 'gs-mid';
+        idEl.textContent = String(m.id);
+        box.append(idEl);
+        if (seqs.length) {
+          const sw = document.createElement('div');
+          sw.className = 'gs-mseqs';
+          seqs.forEach(s => { const c = document.createElement('span'); c.className = 'gs-chip'; c.textContent = '#' + s; sw.append(c); });
+          box.append(sw);
+        }
+        box.onclick = e => { if (st.step !== 2) return; e.stopPropagation(); onMeasureClick(m); };
+        measuresEl.append(box);
+      }
+      metaEl.textContent = pMs.length
+        ? `${pMs.length} 小节（${pMs[0].id}~${pMs[pMs.length - 1].id}）`
+        : `${p.hLines.length} 横 / ${p.boundLines.length} 边界 / ${p.vLines.length} 短竖`;
+    });
+
+    q('[data-gs-linestats]').textContent = `总计 ${totalH} 横 / ${totalVB} 边界 / ${totalVS} 短竖`;
+    q('[data-gs-mstats]').textContent = `${st.measures.length} 个小节`;
     q('[data-gs-delline]').disabled = !st.selectedLine;
     q('[data-gs-selinfo]').textContent = st.selectedLine
-      ? (st.selectedLine.kind === 'h' ? '已选中横线：W/S 上下微调，Delete 删除' : '已选中竖线：A/D 左右微调，Delete 删除')
-      : (pageMeasures.length ? `第 ${st.currentPageIndex + 1} 页已生成 ${pageMeasures.length} 个小节（全局 ${pageMeasures[0].id}~${pageMeasures[pageMeasures.length - 1].id}）。` : `第 ${st.currentPageIndex + 1} 页画好至少 2 条横线后自动生成本页小节格子。`);
+      ? (st.selectedLine.kind === 'h'
+        ? `已选中第 ${st.selectedLine.pageIndex + 1} 页横线：W/S 上下微调，Delete 删除`
+        : `已选中第 ${st.selectedLine.pageIndex + 1} 页竖线：A/D 左右微调，Delete 删除`)
+      : (st.measures.length ? `已自动生成 ${st.measures.length} 个连续小节格子。` : '每页画好至少 2 条横线后自动生成全部小节格子。');
     renderTimelineList();
   }
 
-  function bindLine(el, kind, id) {
-    el.onclick = e => { if (st.step !== 1) return; e.stopPropagation(); st.selectedLine = { kind, id }; renderAll(); };
-    el.oncontextmenu = e => { if (st.step !== 1) return; e.preventDefault(); e.stopPropagation(); deleteLine(kind, id); };
+  function bindLine(el, pageIndex, kind, id) {
+    el.onclick = e => { if (st.step !== 1) return; e.stopPropagation(); st.selectedLine = { pageIndex, kind, id }; renderAll(); };
+    el.oncontextmenu = e => { if (st.step !== 1) return; e.preventDefault(); e.stopPropagation(); deleteLine(pageIndex, kind, id); };
   }
-  function deleteLine(kind, id) {
-    const p = getCurPage();
+
+  function deleteLine(pageIndex, kind, id) {
+    const p = getPage(pageIndex);
     if (!p) return;
     if (kind === 'h') { p.hLines = p.hLines.filter(x => x.id !== id); p.vLines = p.vLines.filter(v => v.topId !== id && v.bottomId !== id); }
     else if (kind === 'vb') p.boundLines = p.boundLines.filter(x => x.id !== id);
     else if (kind === 'vs') p.vLines = p.vLines.filter(x => x.id !== id);
-    if (st.selectedLine?.kind === kind && st.selectedLine?.id === id) st.selectedLine = null;
+    if (st.selectedLine?.pageIndex === pageIndex && st.selectedLine?.kind === kind && st.selectedLine?.id === id) st.selectedLine = null;
     recomputeMeasures();
-    setStatus(`已删除第 ${st.currentPageIndex + 1} 页线条`);
+    setStatus(`已删除第 ${pageIndex + 1} 页线条`);
   }
+
   function nudgeLine(delta) {
-    const sel = st.selectedLine, p = getCurPage();
-    if (!sel || !p) return;
+    const sel = st.selectedLine;
+    if (!sel) return;
+    const p = getPage(sel.pageIndex);
+    if (!p) return;
     if (sel.kind === 'h') { const h = p.hLines.find(x => x.id === sel.id); if (h) { h.y = r4(clamp(h.y + delta)); recomputeMeasures(); } }
     else if (sel.kind === 'vb') { const v = p.boundLines.find(x => x.id === sel.id); if (v) { v.x = r4(clamp(v.x + delta)); recomputeMeasures(); } }
     else if (sel.kind === 'vs') { const v = p.vLines.find(x => x.id === sel.id); if (v) { v.x = r4(clamp(v.x + delta)); recomputeMeasures(); } }
   }
-
-  function hideGhosts() { gh.style.display = gvb.style.display = gvs.style.display = 'none'; }
-  canvasEl.addEventListener('pointermove', e => {
-    if (st.step !== 1 || st.drawMode === 'select' || !getCurPage()) { hideGhosts(); return; }
-    const rect = canvasEl.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = clamp((e.clientX - rect.left) / rect.width), y = clamp((e.clientY - rect.top) / rect.height);
-    hideGhosts();
-    if (st.drawMode === 'h-line') { gh.style.top = (y * 100) + '%'; gh.style.display = 'block'; }
-    else if (st.drawMode === 'v-bound') { gvb.style.left = (x * 100) + '%'; gvb.style.display = 'block'; }
-    else if (st.drawMode === 'v-short') {
-      const b = bandAtY(y);
-      if (b) { gvs.style.left = (x * 100) + '%'; gvs.style.top = (b.top.y * 100) + '%'; gvs.style.height = ((b.bottom.y - b.top.y) * 100) + '%'; gvs.style.display = 'block'; }
-    }
-  });
-  canvasEl.addEventListener('pointerleave', hideGhosts);
-  canvasEl.addEventListener('click', e => {
-    if (st.step !== 1) return;
-    const p = getCurPage();
-    if (!p) return;
-    if (st.drawMode === 'select') { st.selectedLine = null; renderAll(); return; }
-    const rect = canvasEl.getBoundingClientRect();
-    const x = r4(clamp((e.clientX - rect.left) / rect.width)), y = r4(clamp((e.clientY - rect.top) / rect.height));
-    if (st.drawMode === 'h-line') {
-      const id = 'h-' + (st.nextLineId++); p.hLines.push({ id, y }); st.selectedLine = { kind: 'h', id }; recomputeMeasures();
-      setStatus(`第 ${st.currentPageIndex + 1} 页已画横线（全曲共 ${st.measures.length} 小节）`);
-    } else if (st.drawMode === 'v-bound') {
-      const id = 'vb-' + (st.nextLineId++); p.boundLines.push({ id, x }); st.selectedLine = { kind: 'vb', id }; recomputeMeasures();
-      setStatus(`第 ${st.currentPageIndex + 1} 页已画边界竖线（全曲共 ${st.measures.length} 小节）`);
-    } else if (st.drawMode === 'v-short') {
-      const b = bandAtY(y, p);
-      if (!b) { setStatus('请先画该行的上下两条横线，再画行内小节短竖线'); return; }
-      const id = 'vs-' + (st.nextLineId++); p.vLines.push({ id, topId: b.top.id, bottomId: b.bottom.id, x }); st.selectedLine = { kind: 'vs', id }; recomputeMeasures();
-      setStatus(`第 ${st.currentPageIndex + 1} 页第 ${b.row + 1} 行已添加短竖线（全曲共 ${st.measures.length} 小节）`);
-    }
-  });
 
   function updateBatchBanner() {
     const banner = q('[data-gs-batchbanner]');
@@ -608,6 +625,7 @@
       if (i < st.timeline.length - 1) it.endTime = st.timeline[i + 1].startTime;
     });
   }
+
   function onMeasureClick(m) {
     const t = r3(audio.currentTime || 0);
     if (!st.batchMode) {
@@ -633,7 +651,6 @@
     const E = m.id;
     const T_end = t;
 
-    // Strict validation: E > S and T_end > T_start (keep S locked so user doesn't lose start point!)
     if (E <= S || T_end <= T_start) {
       window.alert('请先让音频播放或快进到终点小节再点击');
       return;
@@ -646,7 +663,6 @@
     pushUndo();
     st.batchPending = null;
 
-    // Seamlessly stitch previous manual record's endTime to T_start
     if (st.timeline.length > 0) {
       st.timeline[st.timeline.length - 1].endTime = r3(T_start);
     }
@@ -662,7 +678,6 @@
       });
     });
     syncEnds();
-    // Endpoint measure E gets provisional endTime = T_end + step
     st.timeline[st.timeline.length - 1].endTime = r3(T_end + step);
 
     const N = span.length;
@@ -676,6 +691,17 @@
       setStatus(okMsg);
     }
     renderAll();
+  }
+
+  function scrollToMeasure(m, behavior) {
+    if (!m) return;
+    const p = getPage(m.pageIndex);
+    if (!p?.dom?.canvas) return;
+    const c = p.dom.canvas;
+    const scrollRect = scrollEl.getBoundingClientRect();
+    const cRect = c.getBoundingClientRect();
+    const topInScroll = scrollEl.scrollTop + (cRect.top - scrollRect.top) + m.y1 * cRect.height;
+    scrollEl.scrollTo({ top: Math.max(0, topInScroll - scrollEl.clientHeight * 0.28), behavior: behavior || 'smooth' });
   }
 
   function renderTimelineList() {
@@ -703,12 +729,10 @@
       const endStr = hasEnd ? fmt(it.endTime) : '待定';
       const durStr = dur !== null ? `(耗时 ${dur.toFixed(1)}s)` : '(待定)';
       textEl.textContent = `第${it.measureId}小节 | ${fmt(it.startTime)} → ${endStr} ${durStr}`;
-      textEl.title = '点击可跳转到该小节起点试听；双击可微调时间数值';
+      textEl.title = '点击可跳转到该小节起点试听并滚动到对应页；双击可微调时间数值';
       textEl.onclick = () => {
         const targetM = st.measures.find(x => x.id === it.measureId);
-        if (targetM && targetM.pageIndex !== st.currentPageIndex) {
-          switchPage(targetM.pageIndex);
-        }
+        if (targetM) scrollToMeasure(targetM, 'smooth');
         if (Number.isFinite(audio.duration)) {
           audio.currentTime = Math.min(audio.duration, Math.max(0, it.startTime));
           q('[data-gs-seek]').value = audio.currentTime;
@@ -739,30 +763,36 @@
     });
   }
 
+  function hideAllSweeps() {
+    st.pages.forEach(p => { if (p.dom?.sweepEl) p.dom.sweepEl.hidden = true; });
+  }
+
   function renderPreview(t) {
-    if (st.step !== 3 || !st.timeline.length) { sweepEl.hidden = true; return; }
-    const norm = GridSweepEngine.normalize({ version: 2, coordinateMode: 'per_page_normalized_0_1', pages: st.pages, measures: st.measures, timeline: st.timeline });
+    if (st.step !== 3 || !st.timeline.length) { hideAllSweeps(); return; }
+    const norm = GridSweepEngine.normalize(buildPayload());
     const cur = GridSweepEngine.stateAt(norm, t, audio.duration);
-    if (!cur) { sweepEl.hidden = true; q('[data-gs-now]').textContent = '当前播放小节：—'; return; }
-    const targetPage = Number.isInteger(cur.pageIndex) ? cur.pageIndex : 0;
-    if (targetPage !== st.currentPageIndex && targetPage >= 0 && targetPage < st.pages.length) {
-      st.lastScrolledKey = '';
-      switchPage(targetPage, { skipScrollRestore: true });
-    }
-    sweepEl.style.left = (cur.x1 * 100) + '%';
-    sweepEl.style.top = (cur.y1 * 100) + '%';
-    sweepEl.style.height = ((cur.y2 - cur.y1) * 100) + '%';
-    sweepEl.style.width = (cur.width * 100) + '%';
-    sweepEl.hidden = false;
+    if (!cur) { hideAllSweeps(); q('[data-gs-now]').textContent = '当前播放小节：—'; return; }
+    const pIdx = Number.isInteger(cur.pageIndex) ? cur.pageIndex : 0;
+    st.pages.forEach(p => {
+      if (!p.dom?.sweepEl) return;
+      if (p.pageIndex === pIdx) {
+        p.dom.sweepEl.style.left = (cur.x1 * 100) + '%';
+        p.dom.sweepEl.style.top = (cur.y1 * 100) + '%';
+        p.dom.sweepEl.style.height = ((cur.y2 - cur.y1) * 100) + '%';
+        p.dom.sweepEl.style.width = (cur.width * 100) + '%';
+        p.dom.sweepEl.hidden = false;
+      } else {
+        p.dom.sweepEl.hidden = true;
+      }
+    });
     if (cur.index !== st.activeTlIdx) {
       st.activeTlIdx = cur.index;
-      q('[data-gs-now]').textContent = `当前播放：#${cur.seq} · 第 ${targetPage + 1} 页小节 ${cur.measureId}（第 ${cur.row + 1} 行，${fmt(cur.startTime)}—${fmt(cur.endTime)}）`;
+      q('[data-gs-now]').textContent = `当前播放：#${cur.seq} · 第 ${pIdx + 1} 页小节 ${cur.measureId}（第 ${cur.row + 1} 行，${fmt(cur.startTime)}—${fmt(cur.endTime)}）`;
     }
-    const rowKey = `${targetPage}:${cur.row}`;
+    const rowKey = `${pIdx}:${cur.row}`;
     if (rowKey !== st.lastScrolledKey) {
       st.lastScrolledKey = rowKey;
-      const h = canvasEl.clientHeight;
-      if (h > 0) scrollEl.scrollTo({ top: Math.max(0, canvasEl.offsetTop + cur.y1 * h - scrollEl.clientHeight * 0.30), behavior: 'smooth' });
+      scrollToMeasure({ pageIndex: pIdx, y1: cur.y1 }, 'smooth');
     }
   }
 
@@ -770,15 +800,7 @@
     if (st.open && audio.src && Number.isFinite(audio.duration) && audio.duration > 0) {
       const t = audio.currentTime || 0;
       if (st.playing) { q('[data-gs-seek]').value = t; q('[data-gs-clock]').textContent = `${fmt(t)} / ${fmt(audio.duration)}`; }
-      if (st.step === 3) {
-        renderPreview(t);
-      } else if (st.step === 2 && st.playing && !st.batchPending && st.timeline.length && st.pages.length > 1) {
-        const norm = GridSweepEngine.normalize({ version: 2, coordinateMode: 'per_page_normalized_0_1', pages: st.pages, measures: st.measures, timeline: st.timeline });
-        const cur = GridSweepEngine.stateAt(norm, t, audio.duration);
-        if (cur && Number.isInteger(cur.pageIndex) && cur.pageIndex !== st.currentPageIndex && cur.pageIndex >= 0 && cur.pageIndex < st.pages.length) {
-          switchPage(cur.pageIndex, { skipScrollRestore: true });
-        }
-      }
+      if (st.step === 3) renderPreview(t);
     }
     requestAnimationFrame(raf);
   }
@@ -789,10 +811,10 @@
     dialog.dataset.step = String(n);
     dialog.querySelectorAll('[data-gs-step]').forEach(b => b.classList.toggle('active', Number(b.dataset.gsStep) === n));
     dialog.querySelectorAll('[data-gs-pane]').forEach(p => { p.hidden = Number(p.dataset.gsPane) !== n; });
-    if (n !== 1) { hideGhosts(); st.selectedLine = null; }
+    if (n !== 1) { hideAllGhosts(); st.selectedLine = null; }
     if (n !== 2) st.batchPending = null;
     if (n === 3) { st.lastScrolledKey = ''; st.activeTlIdx = -1; renderPreview(audio.currentTime || 0); }
-    else sweepEl.hidden = true;
+    else hideAllSweeps();
     renderAll();
   }
   dialog.querySelectorAll('[data-gs-step]').forEach(b => { b.onclick = () => switchStep(Number(b.dataset.gsStep)); });
@@ -805,21 +827,23 @@
     };
   });
 
-  q('[data-gs-delline]').onclick = () => { if (st.selectedLine) deleteLine(st.selectedLine.kind, st.selectedLine.id); };
+  q('[data-gs-delline]').onclick = () => {
+    if (st.selectedLine) deleteLine(st.selectedLine.pageIndex, st.selectedLine.kind, st.selectedLine.id);
+  };
   q('[data-gs-cleargrid]').onclick = () => {
-    const p = getCurPage();
-    if (!p) return;
-    if (!window.confirm(`确认清空第 ${st.currentPageIndex + 1} 页的全部线条？（不会影响其他页）`)) return;
-    p.hLines = []; p.boundLines = []; p.vLines = []; st.selectedLine = null; recomputeMeasures();
-    setStatus(`已清空第 ${st.currentPageIndex + 1} 页线条`);
+    if (!window.confirm('确认清空全部谱页的所有线条？')) return;
+    st.pages.forEach(p => { p.hLines = []; p.boundLines = []; p.vLines = []; });
+    st.selectedLine = null;
+    recomputeMeasures();
+    setStatus('已清空全部线条');
   };
   q('[data-gs-batch]').onchange = e => {
     st.batchMode = e.target.checked;
     st.batchPending = null;
     st.batchNotice = null;
     q('[data-gs-markhint]').innerHTML = st.batchMode
-      ? '批量模式开启：严格按上方提示<strong>先点起点 → 播放到终点刚响起时再点终点</strong>，不会自动拿上一条手动记录当起点。'
-      : '当前为<strong>手动逐格标注</strong>：播放音频时点击对应小节即记录起点（支持反复多次点击）。';
+      ? '批量模式开启：严格按上方提示<strong>先点起点 → 播放到终点刚响起时再点终点</strong>（支持跨页连续标注），不会自动拿上一条手动记录当起点。'
+      : '当前为<strong>手动逐格标注</strong>：播放音频时点击对应小节即记录起点（支持跨页、反复多次点击）。';
     renderAll();
   };
   q('[data-gs-lastend]').onclick = () => {
@@ -842,10 +866,6 @@
   };
   q('[data-gs-fromstart]').onclick = () => {
     const firstT = st.timeline.length ? Math.max(0, st.timeline[0].startTime - 0.5) : 0;
-    if (st.timeline.length) {
-      const firstM = st.measures.find(x => x.id === st.timeline[0].measureId);
-      if (firstM && firstM.pageIndex !== st.currentPageIndex) switchPage(firstM.pageIndex, { skipScrollRestore: true });
-    }
     audio.currentTime = firstT; st.lastScrolledKey = ''; audio.play().catch(() => {});
   };
 
@@ -882,6 +902,7 @@
     return {
       version: 2,
       coordinateMode: 'per_page_normalized_0_1',
+      savedAt: Date.now(),
       images: st.pages.map(p => p.name),
       pages: st.pages.map((p, idx) => ({
         pageIndex: idx,
@@ -957,7 +978,6 @@
       const data = JSON.parse(await file.text());
       applyLoadedGridData(data);
       st.undoStack = [];
-      renderPageTabs();
       renderAll();
       setStatus(`已导入 JSON（${st.measures.length} 小节 / ${st.timeline.length} 条时间）`);
     } catch (e) { setStatus('导入 JSON 失败：' + e.message); }
@@ -970,29 +990,52 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   };
 
-  q('[data-gs-save]').onclick = async () => {
+  q('[data-gs-apply]').onclick = async () => {
     if (!st.song) return;
-    if (!st.measures.length || !st.timeline.length) { setStatus('请先完成步骤 1 切分小节并至少标注 1 条时间记录'); return; }
-    const btn = q('[data-gs-save]');
-    btn.disabled = true; btn.textContent = '正在保存并同步…';
+    if (!st.measures.length || !st.timeline.length) {
+      setStatus('请先完成步骤 1 切分小节并至少标注 1 条时间记录');
+      return;
+    }
+    const btn = q('[data-gs-apply]');
+    btn.disabled = true; btn.textContent = '正在同步应用…';
+    const payload = buildPayload();
     try {
-      const payload = { id: st.song.id, ...buildPayload() };
-      const r = await fetch('/api/admin/grid-timeline', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-      const data = await r.json();
-      if (!r.ok) throw Error(data.error || '保存失败');
-      setStatus(`保存成功（${data.measureCount} 小节），正在自动同步公开课堂！`);
-      if (typeof status === 'function') status('网格跟谱已保存，正在自动同步学生端');
-      if (typeof songGridCache !== 'undefined') songGridCache.clear();
-      if (typeof refreshLibrary === 'function') await refreshLibrary();
-      if (typeof selectedSong !== 'undefined' && selectedSong && selectedSong.id === st.song.id && typeof loadSong === 'function') {
-        const updatedSong = (typeof librarySongs !== 'undefined' && librarySongs.find(s => s.id === st.song.id)) || { ...st.song, gridTimelineRevision: data.revision };
-        await loadSong(updatedSong);
+      // 1. Write to localStorage immediately so main player works offline / instantly
+      try {
+        localStorage.setItem(LS_PREFIX + st.song.id, JSON.stringify(payload));
+      } catch {}
+
+      // 2. Persist to local server if available (also triggers public sync)
+      let serverSaved = false;
+      try {
+        const r = await fetch('/api/admin/grid-timeline', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: st.song.id, ...payload }),
+        });
+        if (r.ok) serverSaved = true;
+      } catch {}
+
+      // 3. Immediately hot-apply to the main player UI
+      if (typeof window.tjApplyGridTimeline === 'function') {
+        await window.tjApplyGridTimeline(st.song.id, payload);
+      } else {
+        if (typeof songGridCache !== 'undefined') songGridCache.clear();
+        if (typeof refreshLibrary === 'function') await refreshLibrary();
+        if (typeof selectedSong !== 'undefined' && selectedSong && selectedSong.id === st.song.id && typeof loadSong === 'function') {
+          await loadSong(selectedSong);
+        }
       }
+
+      if (typeof status === 'function') {
+        status(serverSaved ? '已同步应用到当前播放器并保存至曲库' : '已同步应用到当前播放器（本地缓存）');
+      }
+      setStatus(serverSaved ? '已同步应用到当前播放器并保存服务端' : '已同步应用到当前播放器（本地缓存）');
       closeStudio();
     } catch (e) {
-      setStatus('保存失败：' + e.message);
+      setStatus('同步失败：' + e.message);
     } finally {
-      btn.disabled = false; btn.textContent = '保存并同步公开课堂';
+      btn.disabled = false; btn.textContent = '同步应用到当前播放器';
     }
   };
 
@@ -1004,7 +1047,6 @@
   q('[data-gs-close]').onclick = closeStudio;
   dialog.addEventListener('close', () => { audio.pause(); st.open = false; });
 
-  // Intercept dialog native 'cancel' (Esc key) when batchPending is active so Esc cancels batch step 2 instead of closing dialog!
   dialog.addEventListener('cancel', e => {
     if (st.step === 2 && st.batchMode && st.batchPending) {
       e.preventDefault();
@@ -1034,7 +1076,7 @@
       const k = e.key.toLowerCase();
       if (st.selectedLine.kind === 'h' && (k === 'w' || k === 's')) { e.preventDefault(); nudgeLine(k === 'w' ? -step : step); }
       else if ((st.selectedLine.kind === 'vb' || st.selectedLine.kind === 'vs') && (k === 'a' || k === 'd')) { e.preventDefault(); nudgeLine(k === 'a' ? -step : step); }
-      else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); deleteLine(st.selectedLine.kind, st.selectedLine.id); }
+      else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); deleteLine(st.selectedLine.pageIndex, st.selectedLine.kind, st.selectedLine.id); }
     }
   });
 
@@ -1044,19 +1086,37 @@
     st.song = song;
     st.base = song.base || `library/${song.id}/`;
     q('[data-gs-title]').textContent = '制作跟谱 · ' + song.title;
-    st.pages = []; st.currentPageIndex = 0; st.measures = []; st.timeline = []; st.undoStack = [];
+    st.pages = []; st.measures = []; st.timeline = []; st.undoStack = [];
     st.selectedLine = null; st.batchPending = null; st.batchNotice = null; st.batchMode = false; q('[data-gs-batch]').checked = false;
     st.lastScrolledKey = '';
 
-    // Fetch existing grid-timeline.json and score-map.json for page list
-    let existing = null, smap = null;
+    let existing = null, smap = null, localDraft = null;
+    try { const rawLs = localStorage.getItem(LS_PREFIX + song.id); if (rawLs) localDraft = JSON.parse(rawLs); } catch {}
     try { const r = await fetch(st.base + 'grid-timeline.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) existing = await r.json(); } catch {}
     try { const r = await fetch(st.base + 'score-map.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) smap = await r.json(); } catch {}
+    if (localDraft && (!existing || (Number(localDraft.savedAt) || 0) >= (Number(existing.savedAt) || 0))) {
+      existing = localDraft;
+    }
+
     const pageNames = (existing?.images?.length ? existing.images : null)
       || (smap?.pages?.length ? smap.pages : null)
       || (song.id === 'builtin' ? ['score-1.jpg', 'score-2.jpg'] : ['page-1.jpg']);
     const revSuffix = song.mediaRevision ? '?v=' + encodeURIComponent(song.mediaRevision) : '';
-    st.pages = pageNames.map((name, idx) => createPageObj(idx, name, st.base + name + revSuffix));
+    st.pages = pageNames.map((name, idx) => ({
+      pageIndex: idx,
+      name: String(name),
+      url: st.base + name + revSuffix,
+      naturalWidth: 0,
+      naturalHeight: 0,
+      hLines: [],
+      boundLines: [],
+      vLines: [],
+      dom: null,
+    }));
+
+    st.zoom = 1;
+    st.baseWidth = Math.min(920, Math.max(360, scrollEl.clientWidth - 48));
+    mountPageCards();
 
     q('[data-gs-track]').value = 'vocals';
     audio.src = st.base + 'vocals.m4a' + revSuffix;
@@ -1066,14 +1126,12 @@
       applyLoadedGridData(existing);
       setStatus(`已载入现有网格跟谱（共 ${st.pages.length} 页 / ${st.measures.length} 小节 / ${st.timeline.length} 条时间）`);
     } else {
-      setStatus(`已载入 ${st.pages.length} 页原谱与导唱，可切换顶部页码独立画线切分小节`);
+      setStatus(`已载入 ${st.pages.length} 页原谱与导唱，上下滚动即可对每页独立画线`);
     }
 
     st.open = true;
-    st.zoom = 1;
     panelEl.style.width = st.panelWidth + 'px';
     dialog.showModal();
-    switchPage(0);
     requestAnimationFrame(() => {
       st.baseWidth = Math.min(920, Math.max(360, scrollEl.clientWidth - 48));
       applyZoom(1);

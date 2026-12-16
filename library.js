@@ -144,7 +144,21 @@ async function loadSong(song){
  const gridRev=song.gridTimelineRevision||'';
  const gridUrl=base+'grid-timeline.json'+(gridRev?'?v='+gridRev:'');
  const gridRequest=(!ownerAccess&&songGridCache.has(gridUrl))?Promise.resolve(songGridCache.get(gridUrl)):fetch(gridUrl,{cache:'no-cache'})
-  .then(response=>response.ok?response.json():null).then(raw=>{const norm=raw&&typeof GridSweepEngine!=='undefined'?GridSweepEngine.normalize(raw):null;if(norm&&norm.measures.length&&norm.timeline.length){if(!ownerAccess)songGridCache.set(gridUrl,norm);return norm;}return null;}).catch(()=>null);
+  .then(response=>response.ok?response.json():null).catch(()=>null).then(raw=>{
+   let chosen=raw;
+   if(ownerAccess){
+    try{
+     const lsRaw=localStorage.getItem('tj_grid_timeline_'+song.id);
+     if(lsRaw){
+      const parsed=JSON.parse(lsRaw);
+      if(parsed&&(!chosen||(Number(parsed.savedAt)||0)>=(Number(chosen.savedAt)||0)))chosen=parsed;
+     }
+    }catch{}
+   }
+   const norm=chosen&&typeof GridSweepEngine!=='undefined'?GridSweepEngine.normalize(chosen):null;
+   if(norm&&norm.measures.length&&norm.timeline.length){if(!ownerAccess)songGridCache.set(gridUrl,norm);return norm;}
+   return null;
+  });
  const mapUrl=base+'score-map.json'+(song.scoreRevision?'?v='+song.scoreRevision:'');
  const mapRequest=songMapCache.has(mapUrl)?Promise.resolve(songMapCache.get(mapUrl)):fetch(mapUrl,{cache:song.scoreRevision?'default':'no-cache'})
   .then(response=>response.ok?response.json():null).then(data=>{if(data)songMapCache.set(mapUrl,data);return data;}).catch(()=>null);
@@ -363,5 +377,15 @@ function renderManualFallback(song){if(selectedSong?.id!==song.id)return;scoreMo
 
 const syncButton=document.createElement('button');syncButton.textContent='公网同步';syncButton.className='teacher-tool-btn';syncButton.hidden=true;managementBar.querySelector('.management-modes').append(syncButton);
 syncButton.onclick=async()=>{try{const r=await fetch('/api/admin/sync');const d=await r.json();if(!r.ok)throw Error(d.error);const box=document.createElement('dialog');box.className='import-dialog';const title=document.createElement('h2');title.textContent='公网同步状态';box.append(title);for(const j of d.songs){const p=document.createElement('p');p.textContent=j.title+'：'+(j.message||j.state||'等待同步')+(j.lastSuccessAt?'；最近成功：'+new Date(j.lastSuccessAt).toLocaleString():'');box.append(p)}const retry=document.createElement('button');retry.textContent='立即同步到公开网站';retry.onclick=async()=>{retry.disabled=true;try{const r=await fetch('/api/admin/sync',{method:'POST'});if(!r.ok)throw Error('同步请求失败');retry.textContent='已加入同步队列，可关闭窗口';}catch(e){retry.textContent=e.message;retry.disabled=false}};const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>box.close();box.append(retry,close);box.onclose=()=>box.remove();document.body.append(box);box.showModal()}catch(e){status(e.message)}};
+
+window.tjApplyGridTimeline=async function(songId,payload){
+ songGridCache.clear();
+ if(payload){try{localStorage.setItem('tj_grid_timeline_'+songId,JSON.stringify(payload));}catch{}}
+ await refreshLibrary();
+ if(selectedSong&&selectedSong.id===songId){
+  const updated=librarySongs.find(s=>s.id===songId)||selectedSong;
+  await loadSong(updated);
+ }
+};
 
 refreshLibrary();setInterval(refreshLibrary,15000);
