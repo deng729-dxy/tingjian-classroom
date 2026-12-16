@@ -169,21 +169,36 @@ async function loadSong(song){
   const pdfLink=document.querySelector('header a');if(pdfLink){pdfLink.href=versionedUrl(base+'score.pdf',song);pdfLink.textContent='原谱 PDF ↗';}
   $('scores').replaceChildren();
   const pages=grid.images.length?grid.images:(map?.pages?.length?map.pages:(song.id==='builtin'?['score-1.jpg','score-2.jpg']:['page-1.jpg']));
-  const stage=document.createElement('div');
-  stage.className='page grid-score-stage';
-  stage.dataset.page='1';
-  const stitched=document.createElement('div');
-  stitched.className='grid-stitched-images';
-  pages.forEach((name,i)=>{
-   const img=i===0&&previewImage&&name===firstPage?previewImage:scoreImage(base,name,song,i);
-   stitched.append(img);
-  });
-  const notes=document.createElement('div');notes.className='notes';
-  const sweep=document.createElement('div');sweep.className='grid-sweep-block';sweep.hidden=true;
-  stage.append(stitched,notes,sweep);
-  $('scores').append(stage);
+  if(grid.perPage){
+   pages.forEach((name,i)=>{
+    const page=document.createElement('div');
+    page.className='page';
+    page.dataset.page=String(i+1);
+    const img=i===0&&previewImage&&name===firstPage?previewImage:scoreImage(base,name,song,i);
+    const notes=document.createElement('div');notes.className='notes';
+    const sweep=document.createElement('div');sweep.className='grid-sweep-block';sweep.hidden=true;
+    page.append(img,notes,sweep);
+    $('scores').append(page);
+   });
+  }else{
+   const stage=document.createElement('div');
+   stage.className='page grid-score-stage';
+   stage.dataset.page='1';
+   const stitched=document.createElement('div');
+   stitched.className='grid-stitched-images';
+   pages.forEach((name,i)=>{
+    const img=i===0&&previewImage&&name===firstPage?previewImage:scoreImage(base,name,song,i);
+    stitched.append(img);
+   });
+   const notes=document.createElement('div');notes.className='notes';
+   const sweep=document.createElement('div');sweep.className='grid-sweep-block';sweep.hidden=true;
+   stage.append(stitched,notes,sweep);
+   $('scores').append(stage);
+  }
   events=GridSweepEngine.segments(grid,duration);
   events.forEach((seg,i)=>{
+   const pageEl=$('scores').querySelector(`.page[data-page="${seg.page}"] .notes`);
+   if(!pageEl)return;
    const b=document.createElement('button');
    b.className='note';b.dataset.index=i;
    b.style.cssText=`left:${seg.x*100}%;top:${seg.y*100}%;width:${seg.w*100}%;height:${seg.h*100}%`;
@@ -196,11 +211,11 @@ async function loadSong(song){
     if(typeof window.tjHandleNoteClick==='function'&&window.tjHandleNoteClick(chosen))return;
     seek(chosen.start);
    };
-   notes.append(b);
+   pageEl.append(b);
   });
   if(typeof window.tjLoadAnnotations==='function')window.tjLoadAnnotations(song);
   $('mapStatus').textContent=`网格小节扫色已就绪 · ${grid.measures.length} 小节`;
-  lastNote=-1;lastFollowLine='';lastGridRow=-1;
+  lastNote=-1;lastFollowLine='';lastGridRow='';
   renderFollow(audios[0].currentTime||0);
   return;
  }

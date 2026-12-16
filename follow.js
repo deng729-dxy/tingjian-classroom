@@ -240,13 +240,15 @@ function timelineSegments(timeline){
 const TimelineEngine={normalize:normalizeTimeline,positionAt:timelinePositionAt,segments:timelineSegments};
 scope.TimelineEngine=TimelineEngine;
 
-// ---------- Grid-Measure Sweep Engine (stitched 0~1 normalized coordinates) ----------
+// ---------- Grid-Measure Sweep Engine (supports both v2 per-page 0~1 and v1 stitched 0~1) ----------
 function normalizeGridTimeline(raw){
  if(!raw||!Array.isArray(raw.measures)||!Array.isArray(raw.timeline))return null;
+ const perPage=raw.coordinateMode==='per_page_normalized_0_1'||(Array.isArray(raw.pages)&&raw.pages.length>0)||raw.measures.some(m=>Number.isInteger(Number(m?.pageIndex)));
  const measures=raw.measures
   .filter(m=>m&&Number.isInteger(Number(m.id))&&[m.x1,m.y1,m.x2,m.y2].every(Number.isFinite)&&m.x2>m.x1&&m.y2>m.y1)
   .map(m=>({
    id:Number(m.id),
+   pageIndex:Number.isInteger(Number(m.pageIndex))?Number(m.pageIndex):0,
    row:Number.isInteger(Number(m.row))?Number(m.row):0,
    col:Number.isInteger(Number(m.col))?Number(m.col):0,
    x1:Math.max(0,Math.min(1,Number(m.x1))),
@@ -269,9 +271,15 @@ function normalizeGridTimeline(raw){
    timeline[i].endTime=timeline[i+1].startTime;
   }
  }
+ const pageNames=Array.isArray(raw.pages)&&raw.pages.length
+  ?raw.pages.map((p,i)=>typeof p==='string'?p:(p?.name||`page-${i+1}.jpg`))
+  :(Array.isArray(raw.images)?raw.images.slice():[]);
  return {
-  version:raw.version||1,
-  images:Array.isArray(raw.images)?raw.images.slice():[],
+  version:raw.version||(perPage?2:1),
+  perPage,
+  coordinateMode:perPage?'per_page_normalized_0_1':'stitched_normalized_0_1',
+  images:pageNames,
+  pages:Array.isArray(raw.pages)?raw.pages.slice():null,
   grid:raw.grid||null,
   measures,
   measuresById,
@@ -295,6 +303,8 @@ function gridStateAt(grid,time,duration){
     index:i,
     seq:item.seq,
     measureId:m.id,
+    pageIndex:m.pageIndex||0,
+    page:(m.pageIndex||0)+1,
     row:m.row,
     col:m.col,
     x1:m.x1,y1:m.y1,x2:m.x2,y2:m.y2,
@@ -325,7 +335,8 @@ function gridSegments(grid,duration){
   const occ=timesByMeasure.get(m.id);
   if(!occ||!occ.length)continue;
   segs.push({
-   page:1,
+   page:grid.perPage?(m.pageIndex+1):1,
+   pageIndex:m.pageIndex||0,
    measureId:m.id,
    row:m.row,
    col:m.col,

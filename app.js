@@ -16,22 +16,24 @@ let paintedCursor=null, paintedSweep=null, paintedRow='', paintedMapStatus='', s
 function clearFollowPaint(){
  if(paintedCursor)paintedCursor.hidden=true;
  if(paintedSweep)paintedSweep.hidden=true;
- const gs=$('scores')?.querySelector('.grid-sweep-block');
- if(gs)gs.hidden=true;
+ $('scores')?.querySelectorAll('.grid-sweep-block').forEach(el=>{el.hidden=true;});
  paintedCursor=paintedSweep=null;
  paintedRow='';
 }
 function renderFollow(t){
  if(manualEditorOpen&&typeof manualEditorRender==='function'){manualEditorRender(t);return;}
  if(activeGrid&&typeof GridSweepEngine!=='undefined'){
-  const stage=$('scores').querySelector('.grid-score-stage');
-  const sweepEl=stage?.querySelector('.grid-sweep-block');
-  if(!stage||!sweepEl)return;
   const cur=GridSweepEngine.stateAt(activeGrid,t,duration);
+  const allSweeps=$('scores').querySelectorAll('.grid-sweep-block');
   if(!cur||!$('showBar').checked){
-   sweepEl.hidden=true;
+   allSweeps.forEach(el=>{el.hidden=true;});
    return;
   }
+  const targetPageNum=activeGrid.perPage?(cur.pageIndex+1):1;
+  const stage=$('scores').querySelector(activeGrid.perPage?`.page[data-page="${targetPageNum}"]`:'.grid-score-stage');
+  const sweepEl=stage?.querySelector('.grid-sweep-block');
+  allSweeps.forEach(el=>{if(el!==sweepEl)el.hidden=true;});
+  if(!stage||!sweepEl)return;
   const isLine=$('followStyle').value==='line';
   sweepEl.classList.toggle('is-line-only',isLine);
   sweepEl.style.top=(cur.y1*100)+'%';
@@ -47,9 +49,12 @@ function renderFollow(t){
   if(!$('follow').checked)return;
   const aheadTime=t+Number($('lookAhead').value)*Number($('speed').value);
   const ahead=GridSweepEngine.stateAt(activeGrid,aheadTime,duration)||cur;
-  if(ahead.row!==lastGridRow){
-   lastGridRow=ahead.row;
-   const y=stage.getBoundingClientRect().top+ahead.y1*stage.clientHeight;
+  const rowKey=`${ahead.pageIndex}:${ahead.row}`;
+  if(rowKey!==lastGridRow){
+   lastGridRow=rowKey;
+   const aheadPageNum=activeGrid.perPage?(ahead.pageIndex+1):1;
+   const aheadStage=$('scores').querySelector(activeGrid.perPage?`.page[data-page="${aheadPageNum}"]`:'.grid-score-stage')||stage;
+   const y=aheadStage.getBoundingClientRect().top+ahead.y1*aheadStage.clientHeight;
    const zoomed=typeof window.tjIsZoomFollow==='function'&&window.tjIsZoomFollow();
    if(zoomed){
     window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.40),behavior:'smooth'});
