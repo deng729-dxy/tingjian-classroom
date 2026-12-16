@@ -32,6 +32,11 @@
             <button type="button" class="gs-btn" data-gs-speed="0.75">0.75x</button>
             <button type="button" class="gs-btn speed-on" data-gs-speed="1">1.0x</button>
           </div>
+          <div class="gs-btn-row" style="gap:3px" title="在谱面上按住 Ctrl + 鼠标滚轮可自由缩放谱面，不遮挡右侧操作台">
+            <button type="button" class="gs-btn" data-gs-zoom-out>−</button>
+            <button type="button" class="gs-btn" data-gs-zoom-reset>100%</button>
+            <button type="button" class="gs-btn" data-gs-zoom-in>＋</button>
+          </div>
           <select data-gs-track title="监听音轨">
             <option value="vocals">听导唱</option>
             <option value="reference">听原唱合轨</option>
@@ -40,7 +45,9 @@
         </div>
       </div>
 
-      <aside class="gs-panel">
+      <div class="gs-resizer" data-gs-resizer title="左右拖动可调整操作台宽度"></div>
+
+      <aside class="gs-panel" data-gs-panel>
         <div class="gs-panel-head">
           <div>
             <h2 data-gs-title>制作跟谱</h2>
@@ -160,7 +167,81 @@
     playing: false,
     lastScrolledRow: -1,
     activeTlIdx: -1,
+    zoom: 1,
+    baseWidth: 880,
+    panelWidth: 350,
   };
+
+  function applyZoom(newZoom, pivotClientX, pivotClientY) {
+    const oldZoom = st.zoom;
+    st.zoom = Math.max(0.5, Math.min(2.8, Math.round(newZoom * 20) / 20));
+    const avail = Math.max(360, scrollEl.clientWidth - 48);
+    if (!st.baseWidth || oldZoom === 1) st.baseWidth = Math.min(920, avail);
+    const targetW = Math.round(st.baseWidth * st.zoom);
+
+    // Keep mouse focal point steady when zooming with Ctrl+Wheel
+    let relX = 0.5, relY = 0.5, rectBefore = null;
+    if (Number.isFinite(pivotClientX) && Number.isFinite(pivotClientY)) {
+      rectBefore = canvasEl.getBoundingClientRect();
+      if (rectBefore.width > 0 && rectBefore.height > 0) {
+        relX = (pivotClientX - rectBefore.left) / rectBefore.width;
+        relY = (pivotClientY - rectBefore.top) / rectBefore.height;
+      }
+    }
+    canvasEl.style.width = targetW + 'px';
+    const zBtn = q('[data-gs-zoom-reset]');
+    if (zBtn) zBtn.textContent = Math.round(st.zoom * 100) + '%';
+
+    if (rectBefore) {
+      const rectAfter = canvasEl.getBoundingClientRect();
+      scrollEl.scrollLeft += (rectAfter.left + relX * rectAfter.width) - pivotClientX;
+      scrollEl.scrollTop += (rectAfter.top + relY * rectAfter.height) - pivotClientY;
+    }
+  }
+
+  // Ctrl + Wheel zooms ONLY the left score canvas (never scales/overlaps the right panel)
+  scrollEl.addEventListener('wheel', e => {
+    if (!st.open || !e.ctrlKey) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.15 : -0.15;
+    applyZoom(st.zoom + delta, e.clientX, e.clientY);
+  }, { passive: false });
+
+  // Also prevent Ctrl+Wheel on the right panel from shrinking/breaking layout
+  dialog.addEventListener('wheel', e => {
+    if (!st.open || !e.ctrlKey) return;
+    if (e.target.closest('[data-gs-scroll]')) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.15 : -0.15;
+    applyZoom(st.zoom + delta);
+  }, { passive: false });
+
+  q('[data-gs-zoom-in]').onclick = () => applyZoom(st.zoom + 0.15);
+  q('[data-gs-zoom-out]').onclick = () => applyZoom(st.zoom - 0.15);
+  q('[data-gs-zoom-reset]').onclick = () => { st.baseWidth = Math.min(920, Math.max(360, scrollEl.clientWidth - 48)); applyZoom(1); };
+
+  // Draggable vertical splitter between left score canvas and right panel
+  const resizer = q('[data-gs-resizer]');
+  const panelEl = q('[data-gs-panel]');
+  let resizing = false;
+  resizer.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    resizing = true;
+    resizer.classList.add('is-dragging');
+    resizer.setPointerCapture(e.pointerId);
+  });
+  resizer.addEventListener('pointermove', e => {
+    if (!resizing) return;
+    const dlgRect = dialog.getBoundingClientRect();
+    const newW = Math.max(260, Math.min(Math.floor(dlgRect.width * 0.55), Math.round(dlgRect.right - e.clientX)));
+    st.panelWidth = newW;
+    panelEl.style.width = newW + 'px';
+  });
+  resizer.addEventListener('pointerup', () => {
+    if (!resizing) return;
+    resizing = false;
+    resizer.classList.remove('is-dragging');
+  });
 
   const r4 = v => Math.round(v * 10000) / 10000;
   const r3 = v => Math.round(v * 1000) / 1000;
@@ -639,7 +720,13 @@
     }
 
     st.open = true;
+    st.zoom = 1;
+    panelEl.style.width = st.panelWidth + 'px';
     dialog.showModal();
+    requestAnimationFrame(() => {
+      st.baseWidth = Math.min(920, Math.max(360, scrollEl.clientWidth - 48));
+      applyZoom(1);
+    });
     switchStep(1);
   };
 })();
