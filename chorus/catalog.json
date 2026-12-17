@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "songs": [
+    {
+      "id": "you_came",
+      "title": "你来了",
+      "subtitle": "同声三部 · 1=F · 4/4 · 66 BPM",
+      "base": "chorus/you_came/",
+      "bpm": 66,
+      "timeSignature": "4/4",
+      "leadInMeasures": 1,
+      "pages": [
+        "page1.png",
+        "page2.png",
+        "page3.png",
+        "page4.png"
+      ],
+      "timelineSrc": "grid-timeline.json",
+      "tracks": [
+        { "id": "I", "label": "I 声部", "src": "you_came_I.mp3" },
+        { "id": "II", "label": "II 声部", "src": "you_came_II.mp3" },
+        { "id": "III", "label": "III 声部", "src": "you_came_III.mp3" }
+      ]
+    }
+  ]
+}
