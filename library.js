@@ -123,6 +123,7 @@ async function showLyricFallback(song,base,version){
 document.querySelector('aside > .song').onclick=()=>loadSong({id:'builtin',title:firstTitle,base:'assets/',reference:'assets/mv-reference.m4a'});
 setInterval(()=>{if(!selectedSong||scoreMode)return;const t=audios[0].currentTime||0;const i=lyricRows.findIndex(l=>t>=l.start&&t<l.end);document.querySelectorAll('.lyric-row').forEach((row,j)=>{row.classList.toggle('active',i===j);const bar=row.querySelector('i');bar.hidden=i!==j||!$('showBar').checked;if(i===j)bar.style.left=(12+Math.min(1,Math.max(0,(t-lyricRows[j].start)/(lyricRows[j].end-lyricRows[j].start)))*84)+'%'});const ahead=t+Number($('lookAhead').value)*Number($('speed').value);const next=lyricRows.findIndex(l=>ahead>=l.start&&ahead<l.end);if(next!==activeLyric&&next>=0&&$('follow').checked){activeLyric=next;const el=document.querySelector(`[data-lyric="${next}"]`);const rect=el.getBoundingClientRect();if(rect.top<100||rect.bottom>innerHeight-document.querySelector('footer').offsetHeight-50)window.scrollTo({top:Math.max(0,scrollY+rect.top-innerHeight*.3),behavior:'smooth'})}},80);
 async function loadSong(song){
+ if(typeof window.tjLeaveChorus==='function')window.tjLeaveChorus();
  const version=++songLoadVersion;
  const base=song.base||`library/${song.id}/`;
  startSong(song,base);
