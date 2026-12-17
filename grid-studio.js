@@ -153,6 +153,7 @@
     step: 1,
     drawMode: 'h-line',
     cursorMode: 'sweep', // 'sweep' | 'highlight'
+    measureIdStart: 1,
     selectedLine: null, // { pageIndex, kind, id }
     measures: [],
     timeline: [],
@@ -469,7 +470,7 @@
 
   function recomputeMeasures() {
     const list = [];
-    let id = 1;
+    let id = st.measureIdStart || 1;
     for (let pIdx = 0; pIdx < st.pages.length; pIdx++) {
       const p = st.pages[pIdx];
       const hs = sortedH(p), vbs = sortedVB(p);
@@ -921,6 +922,10 @@
   }
 
   function playBoth() {
+    if (st.song?.isChorus) {
+      audio.play().catch(() => {});
+      return;
+    }
     syncVocTime(true);
     audio.play().catch(() => {});
     audioVoc.play().catch(() => {});
@@ -961,7 +966,7 @@
   audio.onplay = () => {
     st.playing = true;
     q('[data-gs-play]').textContent = 'Ⅱ 暂停 (Space)';
-    if (audioVoc.paused && audioVoc.readyState >= 1) {
+    if (!st.song?.isChorus && audioVoc.paused && audioVoc.readyState >= 1) {
       syncVocTime(true);
       audioVoc.play().catch(() => {});
     }
@@ -1104,25 +1109,30 @@
     const btn = q('[data-gs-apply]');
     btn.disabled = true; btn.textContent = '正在同步应用…';
     const payload = buildPayload();
+    const isChorus = !!st.song.isChorus;
+    const apiId = isChorus ? ('chorus:' + st.song.id) : st.song.id;
+    const lsKey = (isChorus ? 'tj_chorus_grid_' : LS_PREFIX) + st.song.id;
     try {
       // 1. Write to localStorage immediately so main player works offline / instantly
       try {
-        localStorage.setItem(LS_PREFIX + st.song.id, JSON.stringify(payload));
+        localStorage.setItem(lsKey, JSON.stringify(payload));
       } catch {}
 
-      // 2. Persist to local server if available (also triggers public sync)
+      // 2. Persist to local server if available
       let serverSaved = false;
       try {
         const r = await fetch('/api/admin/grid-timeline', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: st.song.id, ...payload }),
+          body: JSON.stringify({ id: apiId, ...payload }),
         });
         if (r.ok) serverSaved = true;
       } catch {}
 
-      // 3. Immediately hot-apply to the main player UI
-      if (typeof window.tjApplyGridTimeline === 'function') {
+      // 3. Immediately hot-apply to the main/chorus player UI
+      if (isChorus && typeof window.tjApplyChorusGridTimeline === 'function') {
+        window.tjApplyChorusGridTimeline(st.song.id, payload);
+      } else if (typeof window.tjApplyGridTimeline === 'function') {
         await window.tjApplyGridTimeline(st.song.id, payload);
       } else {
         if (typeof songGridCache !== 'undefined') songGridCache.clear();
@@ -1133,9 +1143,9 @@
       }
 
       if (typeof status === 'function') {
-        status(serverSaved ? '已同步应用到当前播放器并保存至曲库' : '已同步应用到当前播放器（本地缓存）');
+        status(serverSaved ? '已同步应用到当前播放器并保存至磁盘' : '已同步应用到当前播放器（本地缓存）');
       }
-      setStatus(serverSaved ? '已同步应用到当前播放器并保存服务端' : '已同步应用到当前播放器（本地缓存）');
+      setStatus(serverSaved ? '已同步应用到当前播放器并写回 grid-timeline.json' : '已同步应用到当前播放器（本地缓存）');
       closeStudio();
     } catch (e) {
       setStatus('同步失败：' + e.message);
@@ -1205,35 +1215,66 @@
     st.pages = []; st.measures = []; st.timeline = []; st.undoStack = [];
     st.selectedLine = null; st.batchPending = null; st.batchNotice = null; st.batchMode = false; q('[data-gs-batch]').checked = false;
     st.lastScrolledKey = '';
+    st.measureIdStart = 1;
 
-    // 立即并行预热伴奏 + 导唱双轨（默认合成原唱合轨，直接复用主站浏览器缓存，无需等 JSON 返回）
+    const isChorus = !!song.isChorus;
     const revSuffix = song.mediaRevision ? '?v=' + encodeURIComponent(song.mediaRevision) : '';
-    const accUrl = st.base + 'accompaniment.m4a' + revSuffix;
-    const vocUrl = st.base + 'vocals.m4a' + revSuffix;
-    q('[data-gs-track]').value = 'reference';
-    applyTrackMode('reference');
-    const sameTrack = audio.getAttribute('src') === accUrl && audioVoc.getAttribute('src') === vocUrl;
-    if (sameTrack && audio.readyState >= 1) {
-      pauseBoth();
-      seekBoth(0);
-      enableAudioControls();
+    const trackSel = q('[data-gs-track]');
+
+    if (isChorus) {
+      // 合唱曲单轨试听：优先合奏轨，兜底第一声部
+      const chorusAudioUrl = st.base + (song.studioAudioSrc || song.tracks?.[0]?.src || 'you_came_I.mp3');
+      if (trackSel) trackSel.hidden = true;
+      audio.muted = false;
+      audio.volume = 1.0;
+      audioVoc.pause();
+      audioVoc.removeAttribute('src');
+      audioVoc.muted = true;
+      if (audio.getAttribute('src') === chorusAudioUrl && audio.readyState >= 1) {
+        pauseBoth();
+        seekBoth(0);
+        enableAudioControls();
+      } else {
+        q('[data-gs-seek]').disabled = q('[data-gs-play]').disabled = q('[data-gs-back]').disabled = q('[data-gs-fwd]').disabled = true;
+        audio.src = chorusAudioUrl;
+        audio.load();
+      }
     } else {
-      q('[data-gs-seek]').disabled = q('[data-gs-play]').disabled = q('[data-gs-back]').disabled = q('[data-gs-fwd]').disabled = true;
-      audio.src = accUrl;
-      audioVoc.src = vocUrl;
-      audio.load();
-      audioVoc.load();
+      if (trackSel) trackSel.hidden = false;
+      const accUrl = st.base + 'accompaniment.m4a' + revSuffix;
+      const vocUrl = st.base + 'vocals.m4a' + revSuffix;
+      q('[data-gs-track]').value = 'reference';
+      applyTrackMode('reference');
+      const sameTrack = audio.getAttribute('src') === accUrl && audioVoc.getAttribute('src') === vocUrl;
+      if (sameTrack && audio.readyState >= 1) {
+        pauseBoth();
+        seekBoth(0);
+        enableAudioControls();
+      } else {
+        q('[data-gs-seek]').disabled = q('[data-gs-play]').disabled = q('[data-gs-back]').disabled = q('[data-gs-fwd]').disabled = true;
+        audio.src = accUrl;
+        audioVoc.src = vocUrl;
+        audio.load();
+        audioVoc.load();
+      }
     }
 
     let existing = null, smap = null, localDraft = null;
-    try { const rawLs = localStorage.getItem(LS_PREFIX + song.id); if (rawLs) localDraft = JSON.parse(rawLs); } catch {}
+    const lsKey = (isChorus ? 'tj_chorus_grid_' : LS_PREFIX) + song.id;
+    try { const rawLs = localStorage.getItem(lsKey); if (rawLs) localDraft = JSON.parse(rawLs); } catch {}
     try { const r = await fetch(st.base + 'grid-timeline.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) existing = await r.json(); } catch {}
-    try { const r = await fetch(st.base + 'score-map.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) smap = await r.json(); } catch {}
+    if (!isChorus) {
+      try { const r = await fetch(st.base + 'score-map.json?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) smap = await r.json(); } catch {}
+    }
     if (localDraft && (!existing || (Number(localDraft.savedAt) || 0) >= (Number(existing.savedAt) || 0))) {
       existing = localDraft;
     }
+    if (existing?.measures?.length && Number.isInteger(Number(existing.measures[0].id))) {
+      st.measureIdStart = Number(existing.measures[0].id);
+    }
 
-    const pageNames = (existing?.images?.length ? existing.images : null)
+    const pageNames = (isChorus && Array.isArray(song.pages) && song.pages.length ? song.pages : null)
+      || (existing?.images?.length ? existing.images : null)
       || (smap?.pages?.length ? smap.pages : null)
       || (song.id === 'builtin' ? ['score-1.jpg', 'score-2.jpg'] : ['page-1.jpg']);
     st.pages = pageNames.map((name, idx) => ({
