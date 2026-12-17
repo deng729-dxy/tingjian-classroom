@@ -84,9 +84,13 @@
 
             <div data-gs-pane="3" class="gs-pane" hidden>
               <div class="gs-card">
-                <h3>粉色扫色预览</h3>
-                <p class="gs-hint" style="margin-top:0">辅助网格已隐藏。按 <kbd>Space</kbd> 或下方按钮播放，验证跨页扫色与自动滚屏效果。</p>
-                <button type="button" class="gs-btn pink" data-gs-fromstart style="width:100%;margin-top:8px">从头预览播放</button>
+                <h3>预览与光标模式</h3>
+                <p class="gs-hint" style="margin-top:0">辅助网格已隐藏。切换模式实时预览，保存后将作为本曲目默认模式。</p>
+                <div class="gs-seg" data-gs-cursormode role="group" aria-label="光标模式">
+                  <button type="button" class="gs-seg-btn is-active" data-gs-cm="sweep">移动扫色</button>
+                  <button type="button" class="gs-seg-btn" data-gs-cm="highlight">小节点亮</button>
+                </div>
+                <button type="button" class="gs-btn pink" data-gs-fromstart style="width:100%;margin-top:10px">从头预览播放</button>
                 <p class="gs-hint" data-gs-now>当前播放小节：—</p>
               </div>
 
@@ -148,6 +152,7 @@
     pages: [], // [{ pageIndex, name, url, naturalWidth, naturalHeight, hLines, boundLines, vLines, dom: { card, canvas, img, measuresEl, linesEl, sweepEl, gh, gvb, gvs, metaEl } }]
     step: 1,
     drawMode: 'h-line',
+    cursorMode: 'sweep', // 'sweep' | 'highlight'
     selectedLine: null, // { pageIndex, kind, id }
     measures: [],
     timeline: [],
@@ -786,13 +791,15 @@
     const cur = GridSweepEngine.stateAt(norm, t, audio.duration);
     if (!cur) { hideAllSweeps(); q('[data-gs-now]').textContent = '当前播放小节：—'; return; }
     const pIdx = Number.isInteger(cur.pageIndex) ? cur.pageIndex : 0;
+    const isHighlight = st.cursorMode === 'highlight';
     st.pages.forEach(p => {
       if (!p.dom?.sweepEl) return;
       if (p.pageIndex === pIdx) {
+        p.dom.sweepEl.classList.toggle('is-highlight-mode', isHighlight);
         p.dom.sweepEl.style.left = (cur.x1 * 100) + '%';
         p.dom.sweepEl.style.top = (cur.y1 * 100) + '%';
         p.dom.sweepEl.style.height = ((cur.y2 - cur.y1) * 100) + '%';
-        p.dom.sweepEl.style.width = (cur.width * 100) + '%';
+        p.dom.sweepEl.style.width = ((isHighlight ? (cur.x2 - cur.x1) : cur.width) * 100) + '%';
         p.dom.sweepEl.hidden = false;
       } else {
         p.dom.sweepEl.hidden = true;
@@ -983,10 +990,22 @@
     if (st.playing) syncVocTime(false);
   };
 
+  function setStudioCursorMode(mode) {
+    st.cursorMode = mode === 'highlight' ? 'highlight' : 'sweep';
+    dialog.querySelectorAll('[data-gs-cm]').forEach(b => {
+      b.classList.toggle('is-active', b.dataset.gsCm === st.cursorMode);
+    });
+    if (st.step === 3) renderPreview(audio.currentTime || 0);
+  }
+  dialog.querySelectorAll('[data-gs-cm]').forEach(b => {
+    b.onclick = () => setStudioCursorMode(b.dataset.gsCm);
+  });
+
   function buildPayload() {
     return {
       version: 2,
       coordinateMode: 'per_page_normalized_0_1',
+      cursorMode: st.cursorMode,
       savedAt: Date.now(),
       images: st.pages.map(p => p.name),
       pages: st.pages.map((p, idx) => ({
@@ -1055,6 +1074,7 @@
       endTime: t.endTime == null ? null : Number(t.endTime),
     })) : [];
     syncEnds();
+    setStudioCursorMode(data.cursorMode === 'highlight' ? 'highlight' : 'sweep');
   }
 
   async function importJsonFile(file) {
@@ -1236,6 +1256,7 @@
       applyLoadedGridData(existing);
       setStatus(`已载入现有网格跟谱（共 ${st.pages.length} 页 / ${st.measures.length} 小节 / ${st.timeline.length} 条时间）`);
     } else {
+      setStudioCursorMode('sweep');
       setStatus(`已载入 ${st.pages.length} 页原谱与合成合轨，上下滚动即可对每页独立画线`);
     }
 

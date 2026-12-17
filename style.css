@@ -933,6 +933,25 @@ aside,.library-list{scrollbar-width:thin;scrollbar-color:rgba(232,220,190,.25) t
   will-change:width,left,top,height;
 }
 .grid-sweep-block.is-line-only{background:transparent;box-shadow:none}
+.grid-sweep-block.is-highlight-mode{
+  background:rgba(236,72,153,.14);
+  border:1.5px solid #ec4899;
+  border-radius:3px;
+  box-shadow:none;
+  mix-blend-mode:multiply;
+  will-change:left,top,width,height;
+}
+.cursor-mode-seg{
+  display:inline-flex;align-items:center;padding:2px;border-radius:9px;
+  background:rgba(15,23,42,.06);border:1px solid rgba(15,23,42,.12);gap:2px;
+}
+.cursor-seg-btn{
+  border:0;background:transparent;color:#475569;border-radius:7px;
+  padding:5px 10px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;
+  transition:background .15s,color .15s;
+}
+.cursor-seg-btn:hover{color:#0f172a}
+.cursor-seg-btn.is-active{background:#ec4899;color:#fff;box-shadow:0 1px 4px rgba(236,72,153,.3)}
 .grid-pending-banner{
   display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
   max-width:920px;margin:0 auto 14px;
@@ -1013,6 +1032,16 @@ aside,.library-list{scrollbar-width:thin;scrollbar-color:rgba(232,220,190,.25) t
   background:linear-gradient(90deg,rgba(244,114,182,.22) 0%,rgba(236,72,153,.34) 100%);
   border-right:2.5px solid #ec4899;border-radius:3px;pointer-events:none;
 }
+.gs-sweep-block.is-highlight-mode{
+  background:rgba(236,72,153,.14);
+  border:1.5px solid #ec4899;
+  border-radius:3px;
+  mix-blend-mode:multiply;
+}
+.gs-seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:9px;background:#0f172a;border:1px solid rgba(255,255,255,.12);margin-top:8px}
+.gs-seg-btn{border:0;background:transparent;color:#94a3b8;border-radius:7px;padding:6px 8px;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s,color .15s}
+.gs-seg-btn:hover{color:#fff}
+.gs-seg-btn.is-active{background:#ec4899;color:#fff}
 
 .gs-audio-bar{flex-shrink:0;width:100%;display:flex;align-items:center;gap:10px;flex-wrap:nowrap;overflow-x:auto;padding:10px 16px;background:#141e30;border-top:1px solid rgba(255,255,255,.12);z-index:12}
 .gs-seek-wrap{flex:1;min-width:140px;display:flex;align-items:center;gap:8px}

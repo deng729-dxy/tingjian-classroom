@@ -278,6 +278,7 @@ function normalizeGridTimeline(raw){
   version:raw.version||(perPage?2:1),
   perPage,
   coordinateMode:perPage?'per_page_normalized_0_1':'stitched_normalized_0_1',
+  cursorMode:raw.cursorMode==='highlight'?'highlight':'sweep',
   images:pageNames,
   pages:Array.isArray(raw.pages)?raw.pages.slice():null,
   grid:raw.grid||null,
@@ -351,7 +352,37 @@ function gridSegments(grid,duration){
  return segs;
 }
 
-const GridSweepEngine={normalize:normalizeGridTimeline,stateAt:gridStateAt,segments:gridSegments};
+function drawGridIndicator(ctx,box,mode){
+ if(!ctx||!box)return;
+ const isHighlight=mode==='highlight';
+ ctx.save();
+ if(isHighlight){
+  const x=box.x,y=box.y,w=Math.max(2,box.fullW||box.w||0),h=Math.max(2,box.h||0),r=3;
+  ctx.beginPath();
+  if(typeof ctx.roundRect==='function'){ctx.roundRect(x,y,w,h,r);}
+  else{ctx.rect(x,y,w,h);}
+  ctx.globalCompositeOperation='multiply';
+  ctx.fillStyle='rgba(236, 72, 153, 0.14)';
+  ctx.fill();
+  ctx.globalCompositeOperation='source-over';
+  ctx.lineWidth=1.5;
+  ctx.strokeStyle='#ec4899';
+  ctx.stroke();
+ }else{
+  if((box.w||0)>2){
+   const grad=ctx.createLinearGradient(box.x,box.y,box.x+box.w,box.y);
+   grad.addColorStop(0,'rgba(244, 114, 182, 0.22)');
+   grad.addColorStop(1,'rgba(236, 72, 153, 0.36)');
+   ctx.fillStyle=grad;
+   ctx.fillRect(box.x,box.y,box.w,box.h);
+  }
+  ctx.fillStyle='#ec4899';
+  ctx.fillRect((box.edgeX??(box.x+(box.w||0)))-1.5,box.y,3.5,box.h);
+ }
+ ctx.restore();
+}
+
+const GridSweepEngine={normalize:normalizeGridTimeline,stateAt:gridStateAt,segments:gridSegments,drawIndicator:drawGridIndicator};
 scope.GridSweepEngine=GridSweepEngine;
 if(typeof module!=='undefined')module.exports={positionAt,beatPulseAt,sweepStart,TimelineEngine,GridSweepEngine};
 })(typeof window!=='undefined'?window:globalThis);

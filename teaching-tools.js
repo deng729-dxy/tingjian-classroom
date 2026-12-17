@@ -627,6 +627,17 @@
         <p class="ev-note" data-ev-tracknote>正在检测当前曲目可用音轨…</p>
       </div>
       <div class="ev-group">
+        <p class="ev-group-title">指示样式</p>
+        <label class="ev-radio">
+          <input type="radio" name="evCursorMode" value="sweep" checked>
+          <span>移动扫色（小节内从左向右推进）</span>
+        </label>
+        <label class="ev-radio">
+          <input type="radio" name="evCursorMode" value="highlight">
+          <span>小节点亮（整小节高亮 + 清晰边框，跳格切换）</span>
+        </label>
+      </div>
+      <div class="ev-group">
         <p class="ev-group-title">水印设置</p>
         <label class="ev-radio">
           <input type="radio" name="evWatermark" value="on" checked>
@@ -859,7 +870,7 @@
       }
     }
 
-    function createScoreRenderer(imgs, totalDuration, withWatermark) {
+    function createScoreRenderer(imgs, totalDuration, withWatermark, cursorMode) {
       const W = 1920, H = 1080;
       const canvas = document.createElement('canvas');
       canvas.width = W;
@@ -900,6 +911,7 @@
               x: pg.left + cur.x1 * pg.width,
               y: pg.top + cur.y1 * pg.height,
               w: cur.width * pg.width,
+              fullW: (cur.x2 - cur.x1) * pg.width,
               h: (cur.y2 - cur.y1) * pg.height,
               edgeX: pg.left + cur.x * pg.width,
             };
@@ -909,6 +921,7 @@
               x: leftPad + cur.x1 * scoreW,
               y: topPad + cur.y1 * stitchedTotalH,
               w: cur.width * scoreW,
+              fullW: (cur.x2 - cur.x1) * scoreW,
               h: (cur.y2 - cur.y1) * stitchedTotalH,
               edgeX: leftPad + cur.x * scoreW,
             };
@@ -957,21 +970,26 @@
           ctx2d.drawImage(pg.img, pg.left, drawY, pg.width, pg.height);
         }
 
-        // 3. Draw pink sweep highlight block
+        // 3. Draw sweep or measure highlight using shared renderer
         if (box) {
           const sy = box.y - currentScrollY;
           if (sy + box.h >= -10 && sy <= H + 10) {
-            ctx2d.save();
-            if (box.w > 2) {
-              const grad = ctx2d.createLinearGradient(box.x, sy, box.x + box.w, sy);
-              grad.addColorStop(0, 'rgba(244, 114, 182, 0.22)');
-              grad.addColorStop(1, 'rgba(236, 72, 153, 0.36)');
-              ctx2d.fillStyle = grad;
-              ctx2d.fillRect(box.x, sy, box.w, box.h);
+            const drawBox = { x: box.x, y: sy, w: box.w, fullW: box.fullW || box.w, h: box.h, edgeX: box.edgeX };
+            if (typeof GridSweepEngine !== 'undefined' && typeof GridSweepEngine.drawIndicator === 'function') {
+              GridSweepEngine.drawIndicator(ctx2d, drawBox, cursorMode);
+            } else {
+              ctx2d.save();
+              if (box.w > 2) {
+                const grad = ctx2d.createLinearGradient(box.x, sy, box.x + box.w, sy);
+                grad.addColorStop(0, 'rgba(244, 114, 182, 0.22)');
+                grad.addColorStop(1, 'rgba(236, 72, 153, 0.36)');
+                ctx2d.fillStyle = grad;
+                ctx2d.fillRect(box.x, sy, box.w, box.h);
+              }
+              ctx2d.fillStyle = '#ec4899';
+              ctx2d.fillRect(box.edgeX - 1.5, sy, 3.5, box.h);
+              ctx2d.restore();
             }
-            ctx2d.fillStyle = '#ec4899';
-            ctx2d.fillRect(box.edgeX - 1.5, sy, 3.5, box.h);
-            ctx2d.restore();
           }
         }
 
@@ -1194,10 +1212,12 @@
     startBtn.onclick = async () => {
       if (exporting) return;
       const trackMode = eq('input[name="evTrack"]:checked')?.value || 'original';
+      const cursorMode = eq('input[name="evCursorMode"]:checked')?.value || 'sweep';
       const withWatermark = (eq('input[name="evWatermark"]:checked')?.value || 'on') === 'on';
       const trackLabel = { original: '原唱', accompaniment: '纯伴奏', vocals: '纯人声' }[trackMode] || '原唱';
+      const cursorLabel = cursorMode === 'highlight' ? '小节点亮' : '移动扫色';
       const wmLabel = withWatermark ? '有水印' : '无水印';
-      const filename = `${getSongTitleForFile()}-动态简谱-${trackLabel}-${wmLabel}.mp4`;
+      const filename = `${getSongTitleForFile()}-动态简谱-${trackLabel}-${cursorLabel}-${wmLabel}.mp4`;
 
       // Call native showSaveFilePicker synchronously inside user gesture
       let fileHandle = null;
@@ -1227,7 +1247,7 @@
         const audioBuffer = await buildMixedAudio(trackMode);
         if (exportCancelled) throw new Error('CANCELLED');
 
-        const renderer = createScoreRenderer(imgs, audioBuffer.duration, withWatermark);
+        const renderer = createScoreRenderer(imgs, audioBuffer.duration, withWatermark, cursorMode);
         let blob = null;
         if (typeof VideoEncoder === 'function' && typeof AudioEncoder === 'function' && muxerLib) {
           try {
@@ -1275,6 +1295,9 @@
     exportBtn.onclick = () => {
       progWrap.hidden = true;
       progFill.style.width = '0%';
+      const curMode = typeof window.tjGetGridCursorMode === 'function' ? window.tjGetGridCursorMode() : 'sweep';
+      const cmRadio = eq(`input[name="evCursorMode"][value="${curMode === 'highlight' ? 'highlight' : 'sweep'}"]`);
+      if (cmRadio) cmRadio.checked = true;
       evDialog.showModal();
       detectTracks();
     };

@@ -10,7 +10,24 @@ const bufferProgress=new AudioBufferProgress(audios,$("audioBuffer"));
 const seekController=new DualTrackSeek(audios);let dragging=false,dragResume=false,previewTime=null,seekResume=false;
 let pitchCandidates=[],seekEpoch=0;
 let lastFollowLine='';
-let activeBeats=[],activeManual=null,activeTimeline=null,activeGrid=null,manualEditorOpen=false;
+let activeBeats=[],activeManual=null,activeTimeline=null,activeGrid=null,manualEditorOpen=false,gridCursorMode='sweep';
+function setGridCursorMode(mode){
+ gridCursorMode=mode==='highlight'?'highlight':'sweep';
+ const sw=$('cursorModeSwitch');
+ if(sw){
+  sw.querySelectorAll('[data-cursor-mode]').forEach(btn=>{
+   const on=btn.dataset.cursorMode===gridCursorMode;
+   btn.classList.toggle('is-active',on);
+   btn.setAttribute('aria-pressed',String(on));
+  });
+ }
+ if(activeGrid)renderFollow(audios[0]?.currentTime||0);
+}
+window.tjGetGridCursorMode=()=>gridCursorMode;
+window.tjSetGridCursorMode=setGridCursorMode;
+$('cursorModeSwitch')?.querySelectorAll('[data-cursor-mode]').forEach(btn=>{
+ btn.addEventListener('click',()=>setGridCursorMode(btn.dataset.cursorMode));
+});
 const reducedFollowMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
 let paintedCursor=null, paintedSweep=null, paintedRow='', paintedMapStatus='', sweepKey='', sweepEvents=null, sweepOrigin=0, lastGridRow=-1;
 function clearFollowPaint(){
@@ -34,11 +51,16 @@ function renderFollow(t){
   const sweepEl=stage?.querySelector('.grid-sweep-block');
   allSweeps.forEach(el=>{if(el!==sweepEl)el.hidden=true;});
   if(!stage||!sweepEl)return;
-  const isLine=$('followStyle').value==='line';
+  const isHighlight=gridCursorMode==='highlight';
+  const isLine=!isHighlight&&$('followStyle').value==='line';
+  sweepEl.classList.toggle('is-highlight-mode',isHighlight);
   sweepEl.classList.toggle('is-line-only',isLine);
   sweepEl.style.top=(cur.y1*100)+'%';
   sweepEl.style.height=((cur.y2-cur.y1)*100)+'%';
-  if(isLine){
+  if(isHighlight){
+   sweepEl.style.left=(cur.x1*100)+'%';
+   sweepEl.style.width=((cur.x2-cur.x1)*100)+'%';
+  }else if(isLine){
    sweepEl.style.left=(cur.x*100)+'%';
    sweepEl.style.width='0px';
   }else{

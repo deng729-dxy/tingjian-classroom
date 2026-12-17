@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="description" content="简谱、伴奏、真人导唱和全曲动态跟谱，随时随地练唱。"><meta name="theme-color" content="#163e35"><link rel="manifest" href="manifest.webmanifest"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>听见 · 声乐课堂</title>
-  <link rel="stylesheet" href="style.css?v=0f699e260e76">
+  <link rel="stylesheet" href="style.css?v=bb7f36f42343">
 </head>
 <body>
   <aside class="sidebar">
@@ -22,6 +22,10 @@
         <h1>胡琴说</h1>
       </div>
       <div class="header-actions">
+        <div id="cursorModeSwitch" class="cursor-mode-seg" role="group" aria-label="播放指示模式">
+          <button type="button" class="cursor-seg-btn is-active" data-cursor-mode="sweep" aria-pressed="true">移动扫色</button>
+          <button type="button" class="cursor-seg-btn" data-cursor-mode="highlight" aria-pressed="false">小节点亮</button>
+        </div>
         <button id="zoomFollowBtn" type="button" class="btn-secondary" aria-pressed="false">放大跟唱</button>
         <button id="shareSongBtn" type="button" class="btn-secondary">分享</button>
         <button id="exportVideoBtn" type="button" class="btn-secondary">导出视频</button>
@@ -99,14 +103,14 @@
     <p id="status" class="status-toast" role="status" hidden></p>
   </footer>
 
-  
-  
-  
-  
-  
-  
-  
-  
-  
-<script>(function(){var b="https://cdn.jsdelivr.net/gh/deng729-dxy/tingjian-classroom@6d0553d8aef62e9be7f3631f5bfc71fba8907d43/",f=["manual-path.js?v=50caff19f028", "follow.js?v=3e437f7dacb2", "audio-sync.js?v=862df919206a", "app.js?v=afd0aea6f324", "library.js?v=877b65a6ac8f", "materials.js?v=7130f24dfa73", "grid-studio.js?v=b9af3a194c0e", "teaching-tools.js?v=7dce9cd61c80", "offline.js?v=78e693fc002a"];window.__TJ_ASSETS=f.map(function(n){return b+n});Promise.all(f.map(function(n){return fetch(b+n).then(function(r){if(!r.ok)throw 0;return r.text()}).catch(function(){return fetch(n).then(function(r){if(!r.ok)throw 0;return r.text()})})})).then(function(a){a.forEach(function(t){var s=document.createElement("script");s.textContent=t;document.head.appendChild(s)})}).catch(function(){f.forEach(function(n){var s=document.createElement("script");s.src=n;document.head.appendChild(s)})})})();</script></body>
+  <script src="manual-path.js?v=50caff19f028" defer></script>
+  <script src="follow.js?v=f6f24179a31a" defer></script>
+  <script src="audio-sync.js?v=862df919206a" defer></script>
+  <script src="app.js?v=d4f726ede171" defer></script>
+  <script src="library.js?v=1fdc29dad2be" defer></script>
+  <script src="materials.js?v=7130f24dfa73" defer></script>
+  <script src="grid-studio.js?v=5f45d39d4a70" defer></script>
+  <script src="teaching-tools.js?v=b7df3c606475" defer></script>
+  <script src="offline.js?v=78e693fc002a" defer></script>
+</body>
 </html>

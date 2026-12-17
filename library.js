@@ -177,6 +177,7 @@ async function loadSong(song){
  if(version!==songLoadVersion||selectedSong?.id!==song.id)return;
  if(grid&&grid.measures.length&&grid.timeline.length){
   activeGrid=grid;
+  if(typeof window.tjSetGridCursorMode==='function')window.tjSetGridCursorMode(grid.cursorMode||'sweep');
   scoreMode=true;
   activeBeats=[];
   $('scores').dataset.mode='grid_timeline';
