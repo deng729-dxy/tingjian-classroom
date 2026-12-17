@@ -37,6 +37,26 @@ function clearFollowPaint(){
  paintedCursor=paintedSweep=null;
  paintedRow='';
 }
+function scrollScoreLineIntoView(pageEl,relY){
+ if(!pageEl)return;
+ const scoresEl=$('scores');
+ const cs=scoresEl?getComputedStyle(scoresEl):null;
+ const isLocalScroll=scoresEl&&cs&&(cs.overflowY==='auto'||cs.overflowY==='scroll')&&scoresEl.scrollHeight>scoresEl.clientHeight+4;
+ if(isLocalScroll){
+  const sRect=scoresEl.getBoundingClientRect();
+  const pRect=pageEl.getBoundingClientRect();
+  const yInView=(pRect.top-sRect.top)+relY*pRect.height;
+  if(yInView>sRect.height-90||yInView<80){
+   const targetTop=scoresEl.scrollTop+yInView-sRect.height*.30;
+   scoresEl.scrollTo({top:Math.max(0,targetTop),behavior:'smooth'});
+  }
+  return;
+ }
+ const y=pageEl.getBoundingClientRect().top+relY*pageEl.clientHeight;
+ if(y>innerHeight-(document.querySelector('footer')?.offsetHeight||0)-90||y<100){
+  window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.30),behavior:'smooth'});
+ }
+}
 function renderFollow(t){
  if(manualEditorOpen&&typeof manualEditorRender==='function'){manualEditorRender(t);return;}
  if(activeGrid&&typeof GridSweepEngine!=='undefined'){
@@ -76,13 +96,7 @@ function renderFollow(t){
    lastGridRow=rowKey;
    const aheadPageNum=activeGrid.perPage?(ahead.pageIndex+1):1;
    const aheadStage=$('scores').querySelector(activeGrid.perPage?`.page[data-page="${aheadPageNum}"]`:'.grid-score-stage')||stage;
-   const y=aheadStage.getBoundingClientRect().top+ahead.y1*aheadStage.clientHeight;
-   const zoomed=typeof window.tjIsZoomFollow==='function'&&window.tjIsZoomFollow();
-   if(zoomed){
-    window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.40),behavior:'smooth'});
-   }else if(y>innerHeight-document.querySelector('footer').offsetHeight-90||y<100){
-    window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.30),behavior:'smooth'});
-   }
+   scrollScoreLineIntoView(aheadStage,ahead.y1);
   }
   return;
  }
@@ -138,13 +152,7 @@ function renderFollow(t){
  lastFollowLine=key;
  const nextPage=document.querySelector(`[data-page="${ahead.page}"]`);
  if(!nextPage)return;
- const y=nextPage.getBoundingClientRect().top+ahead.y*nextPage.clientHeight;
- const zoomed=typeof window.tjIsZoomFollow==='function'&&window.tjIsZoomFollow();
- if(zoomed){
-  window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.42),behavior:'smooth'});
- }else if(y>innerHeight-document.querySelector('footer').offsetHeight-90||y<100){
-  window.scrollTo({top:Math.max(0,scrollY+y-innerHeight*.32),behavior:'smooth'});
- }
+ scrollScoreLineIntoView(nextPage,ahead.y);
 }
 $('follow').onchange=()=>{lastFollowLine='';lastGridRow=-1;renderFollow(audios[0].currentTime||0)};
 $('lookAhead').onchange=()=>{lastFollowLine='';lastGridRow=-1;renderFollow(audios[0].currentTime||0)};
@@ -244,3 +252,159 @@ $('play').onclick=async()=>{$('reference').pause();await oldPlay()};
 // 排查“有进度没声音”这类只在真机复现的问题用：?debug=1 时暴露音频上下文，
 // 可用一个 AnalyserNode 直接测实际输出采样是否为 0。正常访问不留任何全局变量。
 if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,getGains:()=>gains};
+
+// ---------- 桌面端左侧边栏拖拽调宽（200px ~ 480px）+ 简谱区 Ctrl 缩放（50% ~ 300%）与 Shift 平移 ----------
+(function(){
+ const resizer=$('sidebarResizer');
+ if(resizer){
+  const savedW=Number(localStorage.getItem('tj_sidebar_w'));
+  if(Number.isFinite(savedW)&&savedW>=200&&savedW<=480){
+   document.documentElement.style.setProperty('--sidebar-w',savedW+'px');
+  }
+  let draggingSidebar=false;
+  resizer.addEventListener('pointerdown',e=>{
+   if(e.button!==0)return;
+   e.preventDefault();
+   draggingSidebar=true;
+   resizer.classList.add('is-dragging');
+   resizer.setPointerCapture(e.pointerId);
+  });
+  resizer.addEventListener('pointermove',e=>{
+   if(!draggingSidebar)return;
+   const maxW=Math.min(480,Math.max(200,window.innerWidth-320));
+   const w=Math.max(200,Math.min(maxW,Math.round(e.clientX)));
+   document.documentElement.style.setProperty('--sidebar-w',w+'px');
+   try{localStorage.setItem('tj_sidebar_w',String(w));}catch{}
+  });
+  const endResize=()=>{
+   if(!draggingSidebar)return;
+   draggingSidebar=false;
+   resizer.classList.remove('is-dragging');
+  };
+  resizer.addEventListener('pointerup',endResize);
+  resizer.addEventListener('pointercancel',endResize);
+ }
+
+ const scoresEl=$('scores');
+ if(!scoresEl)return;
+ let scoreZoom=1;
+ let scoreBaseW=0;
+
+ function hasOpenDialog(){
+  return !!document.querySelector('dialog[open]');
+ }
+
+ function applyMainScoreZoom(newZoom,pivotClientX,pivotClientY){
+  if(window.innerWidth<=640)return;
+  const oldZoom=scoreZoom;
+  scoreZoom=Math.max(0.5,Math.min(3.0,Math.round(newZoom*20)/20));
+  const avail=Math.max(260,scoresEl.clientWidth-48);
+  if(!scoreBaseW||oldZoom===1||scoreZoom===1)scoreBaseW=Math.min(920,avail);
+  const targetW=Math.round(scoreBaseW*scoreZoom);
+
+  const pages=Array.from(scoresEl.querySelectorAll(':scope > .page'));
+  if(!pages.length)return;
+
+  let anchorPage=null,relX=0.5,relY=0.5;
+  if(Number.isFinite(pivotClientX)&&Number.isFinite(pivotClientY)){
+   anchorPage=pages.find(p=>{const r=p.getBoundingClientRect();return pivotClientY>=r.top&&pivotClientY<=r.bottom;})||pages[0];
+   const rBefore=anchorPage.getBoundingClientRect();
+   if(rBefore.width>0&&rBefore.height>0){
+    relX=(pivotClientX-rBefore.left)/rBefore.width;
+    relY=(pivotClientY-rBefore.top)/rBefore.height;
+   }
+  }
+
+  const marginVal=targetW>avail?'0':'0 auto';
+  for(const p of pages){
+   p.style.width=targetW+'px';
+   p.style.maxWidth='none';
+   p.style.margin=marginVal;
+  }
+
+  if(anchorPage&&Number.isFinite(pivotClientX)&&Number.isFinite(pivotClientY)){
+   const rAfter=anchorPage.getBoundingClientRect();
+   scoresEl.scrollLeft+=(rAfter.left+relX*rAfter.width)-pivotClientX;
+   scoresEl.scrollTop+=(rAfter.top+relY*rAfter.height)-pivotClientY;
+  }
+ }
+
+ scoresEl.addEventListener('wheel',e=>{
+  if(window.innerWidth<=640||hasOpenDialog())return;
+  if(e.ctrlKey){
+   e.preventDefault();
+   const delta=e.deltaY<0?0.15:-0.15;
+   applyMainScoreZoom(scoreZoom+delta,e.clientX,e.clientY);
+   return;
+  }
+  if(e.shiftKey){
+   e.preventDefault();
+   const step=Math.abs(e.deltaY)>=Math.abs(e.deltaX)?e.deltaY:e.deltaX;
+   scoresEl.scrollLeft+=step;
+  }
+ },{passive:false});
+
+ // 拦截主页面 Ctrl+加/减/0 缩放，改为仅缩放简谱容器，避免整页放大遮挡
+ document.addEventListener('keydown',e=>{
+  if(window.innerWidth<=640||hasOpenDialog())return;
+  if(e.key==='Shift')scoresEl.classList.add('shift-pan-ready');
+  if((e.ctrlKey||e.metaKey)&&(e.key==='='||e.key==='+'||e.key==='-'||e.key==='_'||e.key==='0')){
+   e.preventDefault();
+   if(e.key==='0'){
+    scoreBaseW=Math.min(920,Math.max(260,scoresEl.clientWidth-48));
+    applyMainScoreZoom(1);
+   }else{
+    applyMainScoreZoom(scoreZoom+(e.key==='-'||e.key==='_'?-0.15:0.15));
+   }
+  }
+ });
+ document.addEventListener('keyup',e=>{
+  if(e.key==='Shift')scoresEl.classList.remove('shift-pan-ready');
+ });
+
+ // Shift + 鼠标左键拖拽平移简谱
+ let pan=null,suppressClick=false;
+ scoresEl.addEventListener('pointerdown',e=>{
+  if(window.innerWidth<=640||hasOpenDialog()||e.button!==0||!e.shiftKey)return;
+  e.preventDefault();
+  e.stopPropagation();
+  pan={id:e.pointerId,x:e.clientX,y:e.clientY,l:scoresEl.scrollLeft,t:scoresEl.scrollTop,moved:false};
+  scoresEl.classList.add('is-panning');
+  scoresEl.setPointerCapture(e.pointerId);
+ },{capture:true});
+ scoresEl.addEventListener('pointermove',e=>{
+  if(!pan||e.pointerId!==pan.id)return;
+  const dx=e.clientX-pan.x,dy=e.clientY-pan.y;
+  if(Math.abs(dx)>2||Math.abs(dy)>2)pan.moved=true;
+  scoresEl.scrollLeft=pan.l-dx;
+  scoresEl.scrollTop=pan.t-dy;
+ });
+ const endPan=e=>{
+  if(!pan||(e&&e.pointerId!==pan.id))return;
+  if(pan.moved)suppressClick=true;
+  pan=null;
+  scoresEl.classList.remove('is-panning');
+  setTimeout(()=>{suppressClick=false;},60);
+ };
+ scoresEl.addEventListener('pointerup',endPan);
+ scoresEl.addEventListener('pointercancel',endPan);
+ scoresEl.addEventListener('click',e=>{
+  if(suppressClick){e.preventDefault();e.stopPropagation();suppressClick=false;}
+ },{capture:true});
+
+ // 侧边栏拖拽或窗口尺寸变化时保持 100% 视图自适应，切歌载入新谱页时同步应用缩放
+ if(typeof ResizeObserver!=='undefined'){
+  new ResizeObserver(()=>{
+   if(window.innerWidth<=640)return;
+   if(scoreZoom===1)scoreBaseW=Math.min(920,Math.max(260,scoresEl.clientWidth-48));
+   applyMainScoreZoom(scoreZoom);
+  }).observe(scoresEl);
+ }
+ if(typeof MutationObserver!=='undefined'){
+  new MutationObserver(()=>{
+   if(window.innerWidth<=640)return;
+   requestAnimationFrame(()=>applyMainScoreZoom(scoreZoom));
+  }).observe(scoresEl,{childList:true});
+ }
+ requestAnimationFrame(()=>applyMainScoreZoom(1));
+})();

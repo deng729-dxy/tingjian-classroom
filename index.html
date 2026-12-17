@@ -16,6 +16,9 @@
     <button class="song" data-song-id="builtin">胡琴说</button>
   </aside>
 
+  <div id="sidebarResizer" class="sidebar-resizer" title="按住左右拖动调节侧边栏宽度（200px ~ 480px）"></div>
+
+  <div class="app-right-col">
   <main class="workspace">
     <header class="song-header">
       <div class="song-heading">
@@ -26,7 +29,6 @@
           <button type="button" class="cursor-seg-btn is-active" data-cursor-mode="sweep" aria-pressed="true">移动扫色</button>
           <button type="button" class="cursor-seg-btn" data-cursor-mode="highlight" aria-pressed="false">小节点亮</button>
         </div>
-        <button id="zoomFollowBtn" type="button" class="btn-secondary" aria-pressed="false">放大跟唱</button>
         <button id="shareSongBtn" type="button" class="btn-secondary">分享</button>
         <button id="exportVideoBtn" type="button" class="btn-secondary">导出视频</button>
         <a class="btn-secondary" href="胡琴说-原谱.pdf" download>原谱 PDF ↗</a>
@@ -102,15 +104,16 @@
     </section>
     <p id="status" class="status-toast" role="status" hidden></p>
   </footer>
+  </div>
 
-  
-  
-  
-  
-  
-  
-  
-  
-  
-<script>(function(){var b="https://cdn.jsdelivr.net/gh/deng729-dxy/tingjian-classroom@589c530c7707f5ca301bfdff0a5b853ff1d13e2e/",f=["manual-path.js?v=50caff19f028", "follow.js?v=f6f24179a31a", "audio-sync.js?v=862df919206a", "app.js?v=d4f726ede171", "library.js?v=1fdc29dad2be", "materials.js?v=7130f24dfa73", "grid-studio.js?v=5f45d39d4a70", "teaching-tools.js?v=b7df3c606475", "offline.js?v=78e693fc002a"];window.__TJ_ASSETS=f.map(function(n){return b+n});Promise.all(f.map(function(n){return fetch(b+n).then(function(r){if(!r.ok)throw 0;return r.text()}).catch(function(){return fetch(n).then(function(r){if(!r.ok)throw 0;return r.text()})})})).then(function(a){a.forEach(function(t){var s=document.createElement("script");s.textContent=t;document.head.appendChild(s)})}).catch(function(){f.forEach(function(n){var s=document.createElement("script");s.src=n;document.head.appendChild(s)})})})();</script></body>
+  <script src="manual-path.js?v=50caff19f028" defer></script>
+  <script src="follow.js?v=f6f24179a31a" defer></script>
+  <script src="audio-sync.js?v=862df919206a" defer></script>
+  <script src="app.js?v=5e9bc5f4c3ff" defer></script>
+  <script src="library.js?v=1fdc29dad2be" defer></script>
+  <script src="materials.js?v=7130f24dfa73" defer></script>
+  <script src="grid-studio.js?v=5f45d39d4a70" defer></script>
+  <script src="teaching-tools.js?v=b7df3c606475" defer></script>
+  <script src="offline.js?v=78e693fc002a" defer></script>
+</body>
 </html>
