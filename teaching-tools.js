@@ -638,6 +638,17 @@
         </label>
       </div>
       <div class="ev-group">
+        <p class="ev-group-title">板书批注（可多选）</p>
+        <label class="ev-radio">
+          <input type="checkbox" name="evIncludeBreath" checked>
+          <span data-ev-breath-label>包含换气口（红色 V 记号）</span>
+        </label>
+        <label class="ev-radio">
+          <input type="checkbox" name="evIncludeNotes" checked>
+          <span data-ev-notes-label>包含文字提示（演唱提示胶囊）</span>
+        </label>
+      </div>
+      <div class="ev-group">
         <p class="ev-group-title">水印设置</p>
         <label class="ev-radio">
           <input type="radio" name="evWatermark" value="on" checked>
@@ -870,7 +881,7 @@
       }
     }
 
-    function createScoreRenderer(imgs, totalDuration, withWatermark, cursorMode) {
+    function createScoreRenderer(imgs, totalDuration, withWatermark, cursorMode, annOpts) {
       const W = 1920, H = 1080;
       const canvas = document.createElement('canvas');
       canvas.width = W;
@@ -993,7 +1004,53 @@
           }
         }
 
-        // 4. Center non-occluding watermark (multiply + 0.14 alpha keeps black notes & pink sweep crisp)
+        // 4. Draw selected teacher annotations (breath marks & singing notes)
+        if (annOpts && (annOpts.includeBreath || annOpts.includeNotes) && Array.isArray(currentAnnotations) && currentAnnotations.length) {
+          for (const pg of layout) {
+            const drawY = pg.top - currentScrollY;
+            if (drawY + pg.height < -40 || drawY > H + 40) continue;
+            const pageNum = pg.pageIndex + 1;
+            for (const ann of currentAnnotations) {
+              if (ann.page !== pageNum) continue;
+              if (ann.kind === 'breath' && !annOpts.includeBreath) continue;
+              if (ann.kind === 'note' && !annOpts.includeNotes) continue;
+              const ax = pg.left + ann.x * pg.width;
+              const ay = drawY + ann.y * pg.height;
+              if (ay < -40 || ay > H + 40) continue;
+              ctx2d.save();
+              if (ann.kind === 'breath') {
+                ctx2d.font = '800 36px "Times New Roman", Georgia, serif';
+                ctx2d.textAlign = 'center';
+                ctx2d.textBaseline = 'middle';
+                ctx2d.lineWidth = 5;
+                ctx2d.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+                ctx2d.strokeText('V', ax, ay);
+                ctx2d.fillStyle = '#dc2626';
+                ctx2d.fillText('V', ax, ay);
+              } else if (ann.kind === 'note' && ann.text) {
+                ctx2d.font = '600 20px "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif';
+                ctx2d.textAlign = 'center';
+                ctx2d.textBaseline = 'middle';
+                const padX = 14;
+                const boxH = 34;
+                const tw = ctx2d.measureText(ann.text).width;
+                const boxW = tw + padX * 2;
+                const rx = ax - boxW / 2;
+                const ry = ay - boxH / 2;
+                ctx2d.beginPath();
+                if (typeof ctx2d.roundRect === 'function') ctx2d.roundRect(rx, ry, boxW, boxH, boxH / 2);
+                else ctx2d.rect(rx, ry, boxW, boxH);
+                ctx2d.fillStyle = 'rgba(29, 78, 216, 0.92)';
+                ctx2d.fill();
+                ctx2d.fillStyle = '#ffffff';
+                ctx2d.fillText(ann.text, ax, ay + 1);
+              }
+              ctx2d.restore();
+            }
+          }
+        }
+
+        // 5. Center non-occluding watermark (multiply + 0.14 alpha keeps black notes & pink sweep crisp)
         if (withWatermark) {
           ctx2d.save();
           ctx2d.globalCompositeOperation = 'multiply';
@@ -1213,6 +1270,8 @@
       if (exporting) return;
       const trackMode = eq('input[name="evTrack"]:checked')?.value || 'original';
       const cursorMode = eq('input[name="evCursorMode"]:checked')?.value || 'sweep';
+      const includeBreath = !!eq('input[name="evIncludeBreath"]')?.checked;
+      const includeNotes = !!eq('input[name="evIncludeNotes"]')?.checked;
       const withWatermark = (eq('input[name="evWatermark"]:checked')?.value || 'on') === 'on';
       const trackLabel = { original: '原唱', accompaniment: '纯伴奏', vocals: '纯人声' }[trackMode] || '原唱';
       const cursorLabel = cursorMode === 'highlight' ? '小节点亮' : '移动扫色';
@@ -1236,7 +1295,7 @@
       exportCancelled = false;
       startBtn.disabled = true;
       closeBtn.disabled = true;
-      evDialog.querySelectorAll('input[type="radio"]').forEach(i => { i.disabled = true; });
+      evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"]').forEach(i => { i.disabled = true; });
       if (typeof pause === 'function') pause();
 
       try {
@@ -1247,7 +1306,7 @@
         const audioBuffer = await buildMixedAudio(trackMode);
         if (exportCancelled) throw new Error('CANCELLED');
 
-        const renderer = createScoreRenderer(imgs, audioBuffer.duration, withWatermark, cursorMode);
+        const renderer = createScoreRenderer(imgs, audioBuffer.duration, withWatermark, cursorMode, { includeBreath, includeNotes });
         let blob = null;
         if (typeof VideoEncoder === 'function' && typeof AudioEncoder === 'function' && muxerLib) {
           try {
@@ -1275,6 +1334,7 @@
       } finally {
         exporting = false;
         closeBtn.disabled = false;
+        evDialog.querySelectorAll('input[type="checkbox"]').forEach(i => { i.disabled = false; });
         detectTracks().catch(() => {});
       }
     };
@@ -1298,6 +1358,16 @@
       const curMode = typeof window.tjGetGridCursorMode === 'function' ? window.tjGetGridCursorMode() : 'sweep';
       const cmRadio = eq(`input[name="evCursorMode"][value="${curMode === 'highlight' ? 'highlight' : 'sweep'}"]`);
       if (cmRadio) cmRadio.checked = true;
+      const breathCount = currentAnnotations.filter(a => a.kind === 'breath').length;
+      const noteCount = currentAnnotations.filter(a => a.kind === 'note').length;
+      const bLbl = eq('[data-ev-breath-label]');
+      const nLbl = eq('[data-ev-notes-label]');
+      if (bLbl) bLbl.textContent = `包含换气口（红色 V 记号 · 当前 ${breathCount} 处）`;
+      if (nLbl) nLbl.textContent = `包含文字提示（演唱提示胶囊 · 当前 ${noteCount} 条）`;
+      const bCb = eq('input[name="evIncludeBreath"]');
+      const nCb = eq('input[name="evIncludeNotes"]');
+      if (bCb) bCb.checked = breathCount > 0;
+      if (nCb) nCb.checked = noteCount > 0;
       evDialog.showModal();
       detectTracks();
     };
