@@ -382,6 +382,28 @@
     };
   }
 
+  function updateAnnotationScale() {
+    const scoresEl = document.getElementById('scores');
+    let firstScale = null;
+    document.querySelectorAll('#scores .page').forEach(pageEl => {
+      const img = pageEl.querySelector('img');
+      if (img && !img.dataset.annoScaleBound) {
+        img.dataset.annoScaleBound = '1';
+        img.addEventListener('load', updateAnnotationScale, { passive: true });
+      }
+      const target = img || pageEl;
+      const pageWidth = target.getBoundingClientRect().width || pageEl.clientWidth;
+      if (pageWidth > 0) {
+        const scale = Math.min(1, pageWidth / 900);
+        pageEl.style.setProperty('--anno-scale', scale.toFixed(4));
+        if (firstScale === null) firstScale = scale;
+      }
+    });
+    if (scoresEl && firstScale !== null) {
+      scoresEl.style.setProperty('--anno-scale', firstScale.toFixed(4));
+    }
+  }
+
   function renderAnnotations() {
     if (activeDragCleanup) activeDragCleanup();
     document.querySelectorAll('.annotation-layer').forEach(el => el.remove());
@@ -490,7 +512,11 @@
       });
       pageEl.append(layer);
     });
+    updateAnnotationScale();
   }
+
+  window.addEventListener('resize', updateAnnotationScale, { passive: true });
+  window.addEventListener('tj-layout-change', updateAnnotationScale);
 
   document.getElementById('scores')?.addEventListener('click', e => {
     if (suppressNextScoreClick) { suppressNextScoreClick = false; return; }
