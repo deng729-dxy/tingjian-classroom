@@ -956,10 +956,12 @@
   };
 
   function makePart(name, overrides) {
+    const isPiano = overrides?.inputMode === 'piano' || overrides?.sourceType === 'piano_synth';
     return {
       id: overrides?.id || ('part-' + (partSeq++)),
       name,
-      sourceType: overrides?.sourceType === 'piano_synth' ? 'piano_synth' : 'upload',
+      inputMode: isPiano ? 'piano' : 'upload',
+      sourceType: isPiano ? 'piano_synth' : 'upload',
       file: null,
       existingAudioUrl: overrides?.existingAudioUrl || '',
       key: overrides?.key || '1=C',
@@ -972,6 +974,7 @@
       synthDuration: 0,
       audioUrl: overrides?.existingAudioUrl || '',
       synthDirty: false,
+      synthJustSaved: false,
       synthBusy: false,
       synthMsg: '',
     };
@@ -1291,28 +1294,60 @@
     const synth = window.ChoralPianoSynth;
     if (!synth) throw new Error('钢琴合成器模块未加载');
     const txt = (part.jianpu || '').trim();
-    if (!txt) throw new Error(`声部「${part.name || part.id}」的简谱为空，请先输入简谱或使用 AI 识谱`);
+    if (!txt) {
+      if (part.existingAudioUrl) {
+        throw new Error(`检测到简谱代码为空，已阻止生成以免覆盖现有音轨（${part.existingAudioUrl}）；请先粘贴完整简谱后再生成`);
+      }
+      throw new Error(`声部「${part.name || part.id}」的简谱为空，请先输入简谱或使用 AI 识谱`);
+    }
 
     const { buffer, parsed } = await synth.renderPianoBuffer(txt, { key: part.key, bpm: part.bpm });
     const wavBlob = synth.encodeMonoWav(buffer);
-    const res = await fetch(
-      `/api/admin/chorus/synth-audio?partId=${encodeURIComponent(part.id)}&duration=${encodeURIComponent(parsed.totalSec.toFixed(2))}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'audio/wav' },
-        body: wavBlob,
-      }
-    );
+    const editId = formState.editSongId || '';
+    const qs = new URLSearchParams({
+      partId: part.id,
+      duration: parsed.totalSec.toFixed(2),
+      ...(editId ? { songId: editId } : {}),
+    });
+    const res = await fetch(`/api/admin/chorus/synth-audio?${qs.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/wav' },
+      body: wavBlob,
+    });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || '保存合成音轨失败');
 
-    part.synthToken = data.token || '';
+    part.inputMode = 'piano';
+    part.sourceType = 'piano_synth';
     part.synthFilename = data.filename || '';
     part.synthFormat = (data.format || 'm4a').toUpperCase();
     part.synthSizeBytes = Number(data.sizeBytes) || 0;
     part.synthDuration = Number(data.durationSec) || parsed.totalSec;
     part.audioUrl = data.audioUrl || '';
     part.synthDirty = false;
+    part.synthJustSaved = true;
+
+    if (editId) {
+      part.synthToken = '';
+      if (data.filename) part.existingAudioUrl = data.filename;
+      await fetch('/api/admin/chorus/part-draft', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editId,
+          partId: part.id,
+          name: (part.name || '').trim() || part.id,
+          inputMode: 'piano',
+          sourceType: 'piano_synth',
+          jianpuText: part.jianpu || '',
+          key: part.key || '1=C',
+          bpm: Number(part.bpm) || 80,
+          audioUrl: data.filename || part.existingAudioUrl || '',
+        }),
+      }).catch(() => {});
+    } else {
+      part.synthToken = data.token || '';
+    }
     return data;
   }
 
@@ -1454,13 +1489,13 @@
       tabUpload.type = 'button';
       tabUpload.className = 'ch-src-tab' + (part.sourceType === 'upload' ? ' is-active' : '');
       tabUpload.textContent = '拖拽上传音频';
-      tabUpload.onclick = () => { part.sourceType = 'upload'; renderPartsEditor(); };
+      tabUpload.onclick = () => { part.sourceType = 'upload'; part.inputMode = 'upload'; renderPartsEditor(); };
 
       const tabSynth = document.createElement('button');
       tabSynth.type = 'button';
       tabSynth.className = 'ch-src-tab' + (part.sourceType === 'piano_synth' ? ' is-active' : '');
       tabSynth.textContent = '生成钢琴音';
-      tabSynth.onclick = () => { part.sourceType = 'piano_synth'; renderPartsEditor(); };
+      tabSynth.onclick = () => { part.sourceType = 'piano_synth'; part.inputMode = 'piano'; renderPartsEditor(); };
 
       tabs.append(tabUpload, tabSynth);
 
@@ -1560,7 +1595,7 @@
             if (p.key !== k || p.bpm !== b) {
               p.key = k;
               p.bpm = b;
-              if (p.synthToken) p.synthDirty = true;
+              if (p.synthToken || p.existingAudioUrl) p.synthDirty = true;
             }
           });
           renderPartsEditor();
@@ -1633,9 +1668,17 @@
         genBtn.type = 'button';
         genBtn.className = 'ch-piano-gen-btn';
         genBtn.disabled = part.synthBusy || formState.busy;
-        genBtn.textContent = part.synthBusy ? '正在合成并压缩…' : (part.synthToken && !part.synthDirty ? '重新生成音轨文件' : '🎹 生成音轨文件');
+        genBtn.textContent = part.synthBusy ? '正在合成并压缩…' : ((part.synthToken || part.synthJustSaved) && !part.synthDirty ? '重新生成音轨文件' : '🎹 生成音轨文件');
         genBtn.onclick = async () => {
           if (part.synthBusy || formState.busy) return;
+          const txt = (part.jianpu || '').trim();
+          if (!txt) {
+            part.synthMsg = part.existingAudioUrl
+              ? `⚠ 检测到当前简谱为空，已阻止生成以免覆盖现有音轨（${part.existingAudioUrl}）；请先粘贴完整简谱后再生成`
+              : '请先输入简谱后再生成音轨文件';
+            renderPartsEditor();
+            return;
+          }
           part.synthBusy = true;
           part.synthMsg = '正在本地合成并轻量化保存…';
           renderPartsEditor();
@@ -1654,17 +1697,24 @@
         badge.className = 'ch-piano-badge';
         if (part.synthMsg) {
           badge.textContent = part.synthMsg;
-          badge.classList.toggle('is-error', /失败|请先/.test(part.synthMsg));
-        } else if (part.synthToken) {
+          badge.classList.toggle('is-error', /失败|请先|阻止/.test(part.synthMsg));
+        } else if (part.synthJustSaved || part.synthToken) {
           badge.classList.add(part.synthDirty ? 'is-stale' : 'is-ready');
           badge.textContent = part.synthDirty
             ? `已修改简谱，点「生成音轨文件」更新（当前 ${fmtTime(part.synthDuration)} · ${fmtBytes(part.synthSizeBytes)}）`
-            : `✓ 已生成轻量化音轨（${fmtTime(part.synthDuration)} · ${fmtBytes(part.synthSizeBytes)} · ${part.synthFormat}）`;
+            : `✓ 已生成轻量化音轨并保存简谱（${fmtTime(part.synthDuration)} · ${fmtBytes(part.synthSizeBytes)} · ${part.synthFormat}）`;
         } else if (part.existingAudioUrl) {
-          badge.classList.add(part.synthDirty ? 'is-stale' : 'is-ready');
-          badge.textContent = part.synthDirty
-            ? `已修改简谱，点「生成音轨文件」覆盖更新（原音轨：${part.existingAudioUrl}）`
-            : `✓ 已保留现有音轨（${part.existingAudioUrl}）· 可续贴简谱后重新生成覆盖`;
+          const hasSavedJianpu = !!(part.jianpu || '').trim();
+          if (part.synthDirty) {
+            badge.classList.add('is-stale');
+            badge.textContent = `已修改简谱，点「生成音轨文件」覆盖更新（原音轨：${part.existingAudioUrl}）`;
+          } else if (hasSavedJianpu) {
+            badge.classList.add('is-ready');
+            badge.textContent = '✓ 已保留现有音轨与简谱代码，可直接修改或续贴新页后重新生成';
+          } else {
+            badge.classList.add('is-warn');
+            badge.textContent = '⚠ 历史曲目未保存原简谱代码（无法从音频反推）；如需修改或续页，请粘贴完整简谱后再生成，以免覆盖现有音轨';
+          }
         }
 
         actRow.append(previewBtn, genBtn, badge);
@@ -1797,11 +1847,13 @@
       formState.parts = rawParts.map((p, idx) => {
         const mNum = /^part-(\d+)$/.exec(p.id || '');
         if (mNum) partSeq = Math.max(partSeq, Number(mNum[1]) + 1);
+        const mode = p.inputMode || (p.sourceType === 'piano_synth' ? 'piano' : 'upload');
         return makePart(p.name || `声部 ${idx + 1}`, {
           id: p.id || `part-${idx + 1}`,
-          sourceType: p.sourceType || 'upload',
+          inputMode: mode,
+          sourceType: mode === 'piano' ? 'piano_synth' : 'upload',
           existingAudioUrl: p.audioUrl || '',
-          jianpu: p.jianpuText || '',
+          jianpu: typeof p.jianpuText === 'string' ? p.jianpuText : '',
           key: p.key || '1=C',
           bpm: Number(p.bpm) || 80,
         });
@@ -2024,6 +2076,7 @@
                 parts: formState.parts.map((p, i) => ({
                   id: p.id,
                   name: (p.name || '').trim() || `声部 ${i + 1}`,
+                  inputMode: p.sourceType === 'piano_synth' ? 'piano' : 'upload',
                   sourceType: p.sourceType,
                   existingAudioUrl: p.existingAudioUrl || '',
                   jianpuText: p.jianpu || '',
@@ -2052,6 +2105,7 @@
                 parts: formState.parts.map((p, i) => ({
                   id: p.id,
                   name: (p.name || '').trim() || `声部 ${i + 1}`,
+                  inputMode: p.sourceType === 'piano_synth' ? 'piano' : 'upload',
                   sourceType: p.sourceType,
                   jianpuText: p.jianpu || '',
                   key: p.key || '1=C',
