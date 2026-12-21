@@ -7,13 +7,14 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>听见 · 声乐课堂</title>
-  <link rel="stylesheet" href="style.css?v=5399fd62e287">
+  <link rel="stylesheet" href="style.css?v=2e90cd9553bf">
 </head>
 <body>
   <aside class="sidebar">
     <div class="brand">
       <span class="brand-mark">听见</span>
       <small>声乐简谱课堂</small>
+      <button id="sidebarCollapseBtn" type="button" class="desktop-sidebar-toggle" aria-label="收起曲目栏" aria-expanded="true" title="收起曲目栏">◀</button>
       <button id="mobileDrawerClose" type="button" class="mobile-drawer-close" aria-label="关闭曲目列表">✕</button>
     </div>
     <p class="label">课堂曲目 · 01</p>
@@ -22,6 +23,7 @@
   <div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div>
 
   <div id="sidebarResizer" class="sidebar-resizer" title="按住左右拖动调节侧边栏宽度（200px ~ 480px）"></div>
+  <button id="sidebarExpandBtn" type="button" class="desktop-sidebar-expand" aria-label="展开曲目栏" aria-expanded="false" title="展开曲目栏" hidden>▶ 曲目</button>
 
   <div class="app-right-col">
   <main class="workspace">
@@ -59,7 +61,12 @@
           </div>
         </details>
       </div>
+      <button id="headerCollapseBtn" type="button" class="btn-secondary desktop-header-collapse" aria-label="收起顶部菜单栏" aria-expanded="true" title="收起顶部菜单栏">▲ 收起</button>
     </header>
+    <button id="headerExpandOrb" type="button" class="desktop-header-orb" aria-label="展开顶部菜单栏" aria-expanded="false" title="展开顶部菜单栏" hidden>
+      <span class="orb-icon" aria-hidden="true">☰</span>
+      <span class="orb-text">菜单</span>
+    </button>
 
     <!-- 隐藏兼容节点，不占界面空间 -->
     <audio id="reference" preload="none" src="assets/mv-reference.m4a" hidden></audio>
@@ -124,7 +131,7 @@
   <script src="materials.js?v=360f3c1d80ca" defer></script>
   <script src="grid-studio.js?v=ce8bdaaf7a5c" defer></script>
   <script src="teaching-tools.js?v=ab8d5ff877a3" defer></script>
-  <script src="chorus.js?v=20261221-3" defer></script>
+  <script src="chorus.js?v=20261221-4" defer></script>
   <script src="offline.js?v=132116ca7547" defer></script>
 </body>
 </html>
