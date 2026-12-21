@@ -1148,6 +1148,9 @@ aside,.library-list{scrollbar-width:thin;scrollbar-color:rgba(232,220,190,.25) t
 .ev-group{margin:0 0 14px;padding:12px 14px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0}
 .ev-group-title{margin:0 0 8px;font-size:13px;font-weight:700;color:#334155}
 .ev-radio{display:flex;align-items:center;gap:8px;padding:6px 4px;font-size:13.5px;color:#1e293b;cursor:pointer}
+.ev-radio[hidden],.ev-wm-readonly[hidden]{display:none!important}
+body.is-readonly [data-ev-wm-on],body.is-readonly [data-ev-wm-off]{display:none!important}
+body.is-readonly [data-ev-wm-readonly]{display:block!important}
 .ev-radio input{width:16px;height:16px;accent-color:#ec4899;cursor:pointer}
 .ev-radio.is-disabled{opacity:.48;cursor:not-allowed}
 .ev-radio.is-disabled input{cursor:not-allowed}

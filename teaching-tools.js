@@ -999,9 +999,9 @@
       const wmOn = eq('[data-ev-wm-on]');
       const wmOff = eq('[data-ev-wm-off]');
       const wmReadonly = eq('[data-ev-wm-readonly]');
-      if (wmOn) wmOn.hidden = !isTeacher;
-      if (wmOff) wmOff.hidden = !isTeacher;
-      if (wmReadonly) wmReadonly.hidden = isTeacher;
+      if (wmOn) { wmOn.hidden = !isTeacher; wmOn.style.display = isTeacher ? '' : 'none'; }
+      if (wmOff) { wmOff.hidden = !isTeacher; wmOff.style.display = isTeacher ? '' : 'none'; }
+      if (wmReadonly) { wmReadonly.hidden = isTeacher; wmReadonly.style.display = isTeacher ? 'none' : 'block'; }
       if (!isTeacher) {
         const onRadio = eq('input[name="evWatermark"][value="on"]');
         if (onRadio) onRadio.checked = true;
@@ -1483,6 +1483,7 @@
     });
 
     exportBtn.onclick = () => {
+      syncWatermarkUI();
       progWrap.hidden = true;
       progFill.style.width = '0%';
       const curMode = typeof window.tjGetGridCursorMode === 'function' ? window.tjGetGridCursorMode() : 'sweep';
