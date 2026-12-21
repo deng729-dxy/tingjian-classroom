@@ -4,7 +4,7 @@ const $=id=>document.getElementById(id), audios=[new Audio(),new Audio()];
 // 遇到“跨域但没声明 CORS”的音源会直接输出全零采样（控制台报 outputs zeroes due to
 // CORS access restrictions），表现就是谱面正常、进度条在走、却一点声音都没有。
 // 必须在赋 src 之前声明 anonymous，浏览器才会带 CORS 取音频、Web Audio 才拿得到数据。
-audios.forEach((a,i)=>{a.id=i?'vocalTrack':'backingTrack';a.hidden=true;a.crossOrigin='anonymous';document.body.append(a)});
+audios.forEach((a,i)=>{a.id=i?'vocalTrack':'backingTrack';a.hidden=true;a.crossOrigin='anonymous';a.playsInline=true;a.setAttribute('playsinline','');a.setAttribute('webkit-playsinline','');document.body.append(a)});
 let ctx,gains,playing=false,events=[],duration=0,lastNote=-1,urls=[];
 const bufferProgress=new AudioBufferProgress(audios,$("audioBuffer"));
 const seekController=new DualTrackSeek(audios);let dragging=false,dragResume=false,previewTime=null,seekResume=false;
@@ -170,15 +170,63 @@ const status=t=>{
  }
 };
 const clock=t=>`${Math.floor(t/60).toString().padStart(2,'0')}:${Math.floor(t%60).toString().padStart(2,'0')}`;
-function pause(){seekResume=false;audios.forEach(a=>a.pause());playing=false;$('play').textContent='▶ 播放';}
-async function init(){if(ctx)return;ctx=new (window.AudioContext||window.webkitAudioContext)();gains=audios.map(a=>{const g=ctx.createGain();ctx.createMediaElementSource(a).connect(g).connect(ctx.destination);return g});volume();}
+let loadingPlay=false,tracksUnlocked=false,lastVocalLevel=50;
+function setPlayState(mode){
+ const btn=$('play');
+ if(!btn)return;
+ if(mode==='loading'){btn.textContent='加载中…';btn.classList.add('is-loading');btn.setAttribute('aria-busy','true');}
+ else if(mode==='playing'){btn.textContent='Ⅱ 暂停';btn.classList.remove('is-loading');btn.removeAttribute('aria-busy');}
+ else{btn.textContent='▶ 播放';btn.classList.remove('is-loading');btn.removeAttribute('aria-busy');}
+}
+function pause(){seekResume=false;loadingPlay=false;audios.forEach(a=>{a.pause();a.muted=false;});playing=false;setPlayState('idle');}
+function init(){if(ctx)return;ctx=new (window.AudioContext||window.webkitAudioContext)();gains=audios.map(a=>{const g=ctx.createGain();ctx.createMediaElementSource(a).connect(g).connect(ctx.destination);return g});volume();}
 // iOS 与微信内置浏览器只允许在用户手势里启动 AudioContext；来电、锁屏、切后台
 // 之后上下文会被打断成 suspended，不补一次 resume 就永久静音。
 function resumeAudio(){if(ctx&&ctx.state!=='running'){const p=ctx.resume();if(p&&p.catch)p.catch(()=>{})}}
 ['pointerdown','touchend','keydown'].forEach(t=>document.addEventListener(t,resumeAudio,{passive:true}));
+document.addEventListener('WeixinJSBridgeReady',()=>{try{resumeAudio();}catch(e){}},false);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeAudio()});
-function volume(){['bg','vg'].forEach((id,i)=>{const v=Number($(id).value)/100;$(id+'Value').value=Math.round(v*100)+'%';if(gains)gains[i].gain.setTargetAtTime(v,ctx.currentTime,.015)})}
+// 在同一次用户点击回调内同步解锁 AudioContext 与双轨 <audio>，适配微信 iOS/Android 自动播放限制
+function unlockTracksInGesture(){
+ try{init();resumeAudio();}catch(e){}
+ if(tracksUnlocked)return;
+ let attempted=0;
+ audios.forEach(a=>{
+  if(!(a.currentSrc||a.getAttribute('src')))return;
+  attempted++;
+  const prevMuted=a.muted;
+  a.muted=true;
+  try{
+   const p=a.play();
+   if(p&&typeof p.then==='function'){
+    p.then(()=>{if(!playing&&!seekController.busy)a.pause();a.muted=prevMuted;}).catch(()=>{a.muted=prevMuted;});
+   }else{
+    if(!playing&&!seekController.busy)a.pause();
+    a.muted=prevMuted;
+   }
+  }catch(e){a.muted=prevMuted;}
+ });
+ if(attempted===audios.length)tracksUnlocked=true;
+}
+function syncVocalToggleUI(){
+ const btn=$('vocalToggleBtn');
+ const vgEl=$('vg');
+ if(!btn||!vgEl)return;
+ const v=Number(vgEl.value);
+ if(v>0)lastVocalLevel=v;
+ const on=v>0;
+ btn.textContent=on?'导唱:开':'纯伴奏';
+ btn.classList.toggle('is-active',on);
+ btn.setAttribute('aria-pressed',String(on));
+}
+function volume(){['bg','vg'].forEach((id,i)=>{const v=Number($(id).value)/100;$(id+'Value').value=Math.round(v*100)+'%';if(gains)gains[i].gain.setTargetAtTime(v,ctx.currentTime,.015)});syncVocalToggleUI();}
 ['bg','vg'].forEach(id=>$(id).oninput=volume);
+$('vocalToggleBtn')?.addEventListener('click',()=>{
+ const vgEl=$('vg');
+ if(!vgEl)return;
+ vgEl.value=Number(vgEl.value)>0?'0':String(lastVocalLevel||50);
+ volume();
+});
 ['backFile','voiceFile'].forEach((id,i)=>$(id).onchange=()=>{pause();const f=$(id).files[0];if(!f)return;if(urls[i])URL.revokeObjectURL(urls[i]);urls[i]=URL.createObjectURL(f);audios[i].src=urls[i];$('play').disabled=true;audios[i].load();bufferProgress.start();status('正在加载 '+f.name)});
 audios.forEach(a=>{a.preload='metadata';a.preservesPitch=true;a.onloadedmetadata=()=>{if(audios.every(x=>Number.isFinite(x.duration)&&x.duration>0)){duration=Math.min(...audios.map(x=>x.duration));$('seek').max=duration;$('seek').disabled=false;$('play').disabled=false;status('音频已就绪，点击播放或点击简谱音符即可练唱'+(Math.abs(audios[0].duration-audios[1].duration)>.2?'（两轨时长略有差异，以较短轨为准）':''))}};a.onerror=()=>{if(switchToOrigin(a))return;pause();$('play').disabled=true;status('音频读取失败：'+(a.error&&a.error.code?a.error.code:'未知'))};a.onended=pause;});
 // 谱面优先：曲目切换时只取元数据，等谱面解码完成或用户点播放时才真正缓冲音轨，
@@ -213,18 +261,44 @@ function waitBothTracks(ms){
   done();
  });
 }
-$('play').onclick=async()=>{if(seekController.busy){seekController.cancel();pause();return}if(playing){pause();return}
- // 手势里先把 AudioContext 建起来：iOS 只在手势当场放行，慢网下先等元数据再建，
- // 手势就过期了，上下文停在 suspended——谱面照常走，却没有声音。
- try{await init();resumeAudio()}catch(e){}
- warmTracks();status('正在加载双轨音频…');
+$('play').onclick=async()=>{
+ if(loadingPlay)return;
+ if(seekController.busy){seekController.cancel();pause();return}
+ if(playing){pause();return}
+ // 同一次用户点击手势内同步加载并解锁 AudioContext 与伴奏/人声双轨
+ warmTracks();
+ unlockTracksInGesture();
+ loadingPlay=true;
+ setPlayState('loading');
+ status('正在加载双轨音频…');
  if(!duration&&!await waitBothTracks(25000)){pause();status('音轨还没有就绪，请保持网络后重试，或先点“离线缓存”。');return}
- try{await init();await ctx.resume();seekResume=true;await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status(ctx.state==='running'?'正在播放 · 点击简谱任意音符可跳转':'音频已加载，再点一次“播放”即可出声')}
- catch(e){if(audios.some(a=>a.dataset.originSrc)){audios.forEach(switchToOrigin);await waitBothTracks(20000);try{await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);status('已切换备用线路，正在播放');return}catch(err){pause();status('无法播放：'+err.message);return}}pause();status('无法播放：'+e.message)}};
+ try{
+  init();
+  if(ctx.state!=='running')await ctx.resume();
+  audios.forEach(a=>{a.muted=false;});
+  seekResume=true;
+  await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);
+  loadingPlay=false;
+  status(ctx.state==='running'?'正在播放 · 点击简谱任意音符可跳转':'音频已加载，再点一次“播放”即可出声');
+ }catch(e){
+  if(audios.some(a=>a.dataset.originSrc)){
+   audios.forEach(switchToOrigin);
+   await waitBothTracks(20000);
+   try{
+    audios.forEach(a=>{a.muted=false;});
+    await seek(audios[0].currentTime>=duration-.05?0:audios[0].currentTime);
+    loadingPlay=false;
+    status('已切换备用线路，正在播放');
+    return;
+   }catch(err){pause();status('无法播放：'+err.message);return}
+  }
+  pause();status('无法播放：'+e.message);
+ }
+};
 async function seek(t){
  const epoch=++seekEpoch;
- t=Math.max(0,Math.min(duration,t));const resume=playing||seekResume;seekResume=resume;playing=false;audios.forEach(a=>a.pause());lastNote=-1;
- try{const done=await seekController.seek(t,resume);if(done&&epoch===seekEpoch){playing=resume;seekResume=false;$('play').textContent=playing?'Ⅱ 暂停':'▶ 播放';render();}}catch(error){if(epoch===seekEpoch){pause();status(error.message)}}
+ t=Math.max(0,Math.min(duration,t));const resume=playing||seekResume;seekResume=resume;playing=false;audios.forEach(a=>{a.pause();a.muted=false;});lastNote=-1;
+ try{const done=await seekController.seek(t,resume);if(done&&epoch===seekEpoch){playing=resume;seekResume=false;loadingPlay=false;setPlayState(playing?'playing':'idle');render();}}catch(error){if(epoch===seekEpoch){pause();status(error.message)}}
 }
 function beginScrub(){if(dragging)return;dragging=true;dragResume=playing||seekResume;seekController.cancel();pause();previewTime=audios[0].currentTime;}
 function previewScrub(t){previewTime=Math.max(0,Math.min(duration,t));renderFollow(previewTime);$('time').textContent=`${clock(previewTime)} / ${clock(duration)}`;}
@@ -295,7 +369,7 @@ if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,g
  }
 
  function applyMainScoreZoom(newZoom,pivotClientX,pivotClientY){
-  if(window.innerWidth<=640)return;
+  if(window.innerWidth<=768)return;
   const oldZoom=scoreZoom;
   scoreZoom=Math.max(0.5,Math.min(3.0,Math.round(newZoom*20)/20));
   const avail=Math.max(260,scoresEl.clientWidth-48);
@@ -330,7 +404,7 @@ if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,g
  }
 
  scoresEl.addEventListener('wheel',e=>{
-  if(window.innerWidth<=640||hasOpenDialog())return;
+  if(window.innerWidth<=768||hasOpenDialog())return;
   if(e.ctrlKey){
    e.preventDefault();
    const delta=e.deltaY<0?0.15:-0.15;
@@ -346,7 +420,7 @@ if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,g
 
  // 拦截主页面 Ctrl+加/减/0 缩放，改为仅缩放简谱容器，避免整页放大遮挡
  document.addEventListener('keydown',e=>{
-  if(window.innerWidth<=640||hasOpenDialog())return;
+  if(window.innerWidth<=768||hasOpenDialog())return;
   if(e.key==='Shift')scoresEl.classList.add('shift-pan-ready');
   if((e.ctrlKey||e.metaKey)&&(e.key==='='||e.key==='+'||e.key==='-'||e.key==='_'||e.key==='0')){
    e.preventDefault();
@@ -365,7 +439,7 @@ if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,g
  // Shift + 鼠标左键拖拽平移简谱
  let pan=null,suppressClick=false;
  scoresEl.addEventListener('pointerdown',e=>{
-  if(window.innerWidth<=640||hasOpenDialog()||e.button!==0||!e.shiftKey)return;
+  if(window.innerWidth<=768||hasOpenDialog()||e.button!==0||!e.shiftKey)return;
   e.preventDefault();
   e.stopPropagation();
   pan={id:e.pointerId,x:e.clientX,y:e.clientY,l:scoresEl.scrollLeft,t:scoresEl.scrollTop,moved:false};
@@ -395,16 +469,93 @@ if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,g
  // 侧边栏拖拽或窗口尺寸变化时保持 100% 视图自适应，切歌载入新谱页时同步应用缩放
  if(typeof ResizeObserver!=='undefined'){
   new ResizeObserver(()=>{
-   if(window.innerWidth<=640)return;
+   if(window.innerWidth<=768)return;
    if(scoreZoom===1)scoreBaseW=Math.min(920,Math.max(260,scoresEl.clientWidth-48));
    applyMainScoreZoom(scoreZoom);
   }).observe(scoresEl);
  }
  if(typeof MutationObserver!=='undefined'){
   new MutationObserver(()=>{
-   if(window.innerWidth<=640)return;
+   if(window.innerWidth<=768)return;
    requestAnimationFrame(()=>applyMainScoreZoom(scoreZoom));
   }).observe(scoresEl,{childList:true});
  }
  requestAnimationFrame(()=>applyMainScoreZoom(1));
+})();
+
+// ---------- 手机端抽屉选歌、音量折叠弹窗与横竖屏坐标自适应 ----------
+(function(){
+ const menuBtn=$('mobileMenuBtn');
+ const closeBtn=$('mobileDrawerClose');
+ const backdrop=$('sidebarBackdrop');
+ const sidebar=document.querySelector('aside.sidebar');
+ const mixerBtn=$('mobileMixerBtn');
+ const mixerSliders=$('mixerSliders');
+
+ function setDrawerOpen(open){
+  const show=!!open&&window.innerWidth<=768;
+  document.body.classList.toggle('mobile-drawer-open',show);
+  if(backdrop)backdrop.hidden=!show;
+  if(menuBtn)menuBtn.setAttribute('aria-expanded',String(show));
+ }
+ menuBtn?.addEventListener('click',()=>setDrawerOpen(!document.body.classList.contains('mobile-drawer-open')));
+ closeBtn?.addEventListener('click',()=>setDrawerOpen(false));
+ backdrop?.addEventListener('click',()=>setDrawerOpen(false));
+ sidebar?.addEventListener('click',e=>{
+  if(window.innerWidth>768)return;
+  if(e.target.closest('.song')&&!e.target.closest('.song-select')&&!e.target.closest('.delete-song')){
+   setDrawerOpen(false);
+  }
+ });
+
+ function setMixerOpen(open){
+  if(!mixerSliders||!mixerBtn)return;
+  const show=!!open&&window.innerWidth<=768;
+  mixerSliders.classList.toggle('is-open',show);
+  mixerBtn.setAttribute('aria-expanded',String(show));
+ }
+ mixerBtn?.addEventListener('click',e=>{
+  e.stopPropagation();
+  setMixerOpen(!mixerSliders?.classList.contains('is-open'));
+ });
+ document.addEventListener('click',e=>{
+  if(mixerSliders?.classList.contains('is-open')&&!mixerSliders.contains(e.target)&&e.target!==mixerBtn){
+   setMixerOpen(false);
+  }
+ });
+ document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){setDrawerOpen(false);setMixerOpen(false);}
+ });
+
+ // 屏幕尺寸变化或横竖屏切换时，重置谱页尺寸并重算扫色光标/小节点亮/标记坐标
+ let layoutTimer=null;
+ function refreshScoreLayout(){
+  if(window.innerWidth>768){
+   setDrawerOpen(false);
+   setMixerOpen(false);
+  }else{
+   $('scores')?.querySelectorAll(':scope > .page').forEach(p=>{
+    p.style.width='';
+    p.style.maxWidth='';
+    p.style.margin='';
+   });
+  }
+  paintedRow='';
+  sweepKey='';
+  lastFollowLine='';
+  lastGridRow=-1;
+  renderFollow(dragging?(previewTime||0):(audios[0].currentTime||0));
+  window.dispatchEvent(new CustomEvent('tj-layout-change'));
+ }
+ function scheduleLayoutRefresh(){
+  requestAnimationFrame(refreshScoreLayout);
+  clearTimeout(layoutTimer);
+  layoutTimer=setTimeout(refreshScoreLayout,180);
+ }
+ window.addEventListener('resize',scheduleLayoutRefresh,{passive:true});
+ window.addEventListener('orientationchange',scheduleLayoutRefresh,{passive:true});
+ if(window.visualViewport){
+  window.visualViewport.addEventListener('resize',scheduleLayoutRefresh,{passive:true});
+ }
+ syncVocalToggleUI();
 })();
