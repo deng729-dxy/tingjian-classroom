@@ -340,6 +340,7 @@ if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,g
    if(e.button!==0)return;
    e.preventDefault();
    draggingSidebar=true;
+   document.body.classList.add('is-resizing-sidebar');
    resizer.classList.add('is-dragging');
    resizer.setPointerCapture(e.pointerId);
   });
@@ -353,6 +354,7 @@ if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,g
   const endResize=()=>{
    if(!draggingSidebar)return;
    draggingSidebar=false;
+   document.body.classList.remove('is-resizing-sidebar');
    resizer.classList.remove('is-dragging');
   };
   resizer.addEventListener('pointerup',endResize);
@@ -558,4 +560,59 @@ if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,g
   window.visualViewport.addEventListener('resize',scheduleLayoutRefresh,{passive:true});
  }
  syncVocalToggleUI();
+
+ // ---------- 电脑端（> 768px）左侧曲目栏与顶部菜单栏一键收起/展开 ----------
+ const sidebarCollapseBtn=$('sidebarCollapseBtn');
+ const sidebarExpandBtn=$('sidebarExpandBtn');
+ const headerCollapseBtn=$('headerCollapseBtn');
+ const headerExpandOrb=$('headerExpandOrb');
+ const songHeader=document.querySelector('header.song-header');
+ let desktopRelayoutTimer=null;
+ function triggerDesktopRelayout(){
+  if(window.innerWidth<=768)return;
+  refreshScoreLayout();
+  window.dispatchEvent(new Event('resize'));
+ }
+ function scheduleDesktopRelayoutAfterTransition(el,propName){
+  clearTimeout(desktopRelayoutTimer);
+  let done=false;
+  const finish=()=>{
+   if(done)return;
+   done=true;
+   clearTimeout(desktopRelayoutTimer);
+   el?.removeEventListener('transitionend',onEnd);
+   triggerDesktopRelayout();
+  };
+  const onEnd=e=>{
+   if(e.target===el&&(!propName||e.propertyName===propName))finish();
+  };
+  el?.addEventListener('transitionend',onEnd);
+  desktopRelayoutTimer=setTimeout(finish,240);
+ }
+ function setDesktopSidebarCollapsed(collapsed){
+  if(window.innerWidth<=768)return;
+  const next=!!collapsed;
+  document.body.classList.toggle('desktop-sidebar-collapsed',next);
+  if(sidebarCollapseBtn)sidebarCollapseBtn.setAttribute('aria-expanded',String(!next));
+  if(sidebarExpandBtn){
+   sidebarExpandBtn.hidden=!next;
+   sidebarExpandBtn.setAttribute('aria-expanded',String(!next));
+  }
+  scheduleDesktopRelayoutAfterTransition(sidebar,'width');
+ }
+ function setDesktopHeaderCollapsed(collapsed){
+  if(window.innerWidth<=768)return;
+  const next=!!collapsed;
+  document.body.classList.toggle('desktop-header-collapsed',next);
+  if(headerCollapseBtn)headerCollapseBtn.setAttribute('aria-expanded',String(!next));
+  if(headerExpandOrb){
+   headerExpandOrb.hidden=!next;
+   headerExpandOrb.setAttribute('aria-expanded',String(!next));
+  }
+  scheduleDesktopRelayoutAfterTransition(songHeader,'max-height');
+ }
+ sidebarCollapseBtn?.addEventListener('click',()=>setDesktopSidebarCollapsed(true));
+ sidebarExpandBtn?.addEventListener('click',()=>setDesktopSidebarCollapsed(false));
+ headerCollapseBtn?.addEventListener('click',()=>setDesktopHeaderCollapsed(true));
+ headerExpandOrb?.addEventListener('click',()=>setDesktopHeaderCollapsed(false));
 })();
