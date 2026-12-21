@@ -1649,3 +1649,86 @@ body.is-readonly [data-ev-wm-readonly]{display:block!important}
 @media (max-width:640px){
   .ch-mode-cards,.ch-dual-grid{grid-template-columns:1fr}
 }
+
+/* 合唱导入弹窗 · AI 识谱设置与本地钢琴合成器 */
+.ch-dialog-title-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding-right:34px;margin-bottom:4px;
+}
+.ch-dialog-title-row h2{margin:0}
+.ch-ai-cfg-btn{padding:5px 10px!important;font-size:12px!important;white-space:nowrap}
+.ch-ai-cfg-dialog{width:min(520px,calc(100vw - 28px))}
+.ch-ai-cfg-dialog h3{margin:0 0 6px;font-size:17px;color:var(--ink)}
+.ch-ai-presets{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0 6px}
+.ch-ai-preset-btn{padding:6px 11px!important;font-size:12.5px!important}
+.ch-ai-preset-btn.is-active{
+  background:var(--accent)!important;border-color:var(--accent)!important;color:#fff!important;
+}
+.ch-ai-preset-hint{margin:0 0 10px!important;font-size:12px;line-height:1.5;color:var(--ink-muted)}
+.ch-ai-fields input[type="password"]{
+  width:100%;padding:9px 12px;border:1.5px solid var(--border);border-radius:10px;
+  font-size:14px;background:#fff;color:var(--ink);
+}
+.ch-ai-key-row{display:flex;align-items:center;gap:6px}
+.ch-ai-key-row input{flex:1;min-width:0}
+.ch-ai-eye-btn{padding:8px 11px!important;font-size:12px!important;flex:none}
+
+.ch-ai-bar{
+  margin-bottom:12px;padding:10px 12px;border-radius:12px;
+  background:#f4faf7;border:1px solid #cce6da;
+  display:flex;flex-direction:column;gap:8px;
+}
+.ch-ai-bar-top{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.ch-ai-run-btn{
+  border:0;border-radius:9px;padding:7px 14px;font-size:13px;font-weight:700;cursor:pointer;
+  background:linear-gradient(135deg,#25906f 0%,var(--accent-strong) 100%);color:#fff;
+  box-shadow:0 3px 10px rgba(30,122,98,.2);flex:none;
+}
+.ch-ai-run-btn:disabled{opacity:.55;cursor:default}
+.ch-ai-status{font-size:12.5px;line-height:1.5;color:var(--ink-muted);flex:1;min-width:180px}
+.ch-ai-pages{display:flex;flex-wrap:wrap;gap:6px}
+.ch-ai-page-chip{
+  display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;
+  font-size:12px;background:#fff;border:1px solid var(--border);color:var(--ink-muted);
+}
+.ch-ai-page-chip.is-running{border-color:#5bb598;background:#e9f8f2;color:#11513e}
+.ch-ai-page-chip.is-ok{border-color:#78d2b6;background:#e7f5ee;color:#114637}
+.ch-ai-page-chip.is-error{border-color:#e4a1a1;background:#fff1f1;color:#8e2525}
+.ch-ai-retry-btn{
+  border:1px solid currentColor;border-radius:999px;background:transparent;color:inherit;
+  font-size:11px;padding:1px 7px;cursor:pointer;line-height:1.4;
+}
+.ch-ai-retry-btn:disabled{opacity:.45;cursor:default}
+
+.ch-piano-panel{
+  display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:10px;
+  background:#fafcfa;border:1px solid #d9e7e0;
+}
+.ch-piano-controls{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.ch-piano-field{
+  display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--ink);
+}
+.ch-piano-field select,.ch-piano-field input[type="number"]{
+  padding:5px 8px;border:1.5px solid var(--border);border-radius:8px;
+  font-size:13px;background:#fff;color:var(--ink);
+}
+.ch-piano-field input[type="number"]{width:74px}
+.ch-piano-sync-btn{margin-left:auto;padding:5px 10px!important;font-size:12px!important}
+.ch-jianpu-input{
+  width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:9px;
+  font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13.5px;line-height:1.55;
+  color:var(--ink);background:#fff;resize:vertical;min-height:68px;
+}
+.ch-jianpu-input:focus{outline:none;border-color:var(--accent)}
+.ch-jianpu-example{font-size:11.5px;line-height:1.45;color:var(--ink-muted)}
+.ch-piano-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.ch-piano-btn{padding:6px 12px!important;font-size:12.5px!important}
+.ch-piano-gen-btn{
+  border:0;border-radius:8px;padding:6px 13px;font-size:12.5px;font-weight:700;cursor:pointer;
+  background:var(--accent);color:#fff;
+}
+.ch-piano-gen-btn:disabled{opacity:.55;cursor:default}
+.ch-piano-badge{font-size:12px;color:var(--ink-muted)}
+.ch-piano-badge.is-ready{color:#15694e;font-weight:600}
+.ch-piano-badge.is-stale{color:#9a6700;font-weight:600}
+.ch-piano-badge.is-error{color:#b42318;font-weight:600}
