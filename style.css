@@ -293,9 +293,26 @@ body.annotating-score .notes{pointer-events:none!important}
   pointer-events:auto;
   border:0;
   cursor:default;
+  user-select:none;
+  -webkit-user-select:none;
 }
-body.annotating-score .ann-mark{cursor:pointer}
-body.annotating-score .ann-mark:hover{transform:translate(-50%,-50%) scale(1.18)}
+body.annotating-score .ann-mark{
+  cursor:move;
+  touch-action:none;
+}
+body.annotating-score .ann-mark:hover{
+  transform:translate(-50%,-50%) scale(1.18);
+  outline:2px dashed rgba(217,119,6,.85);
+  outline-offset:2px;
+}
+body.annotating-score .ann-mark.is-dragging{
+  cursor:grabbing;
+  outline:2px solid #d97706;
+  outline-offset:2px;
+  opacity:.92;
+  z-index:10;
+  transform:translate(-50%,-50%) scale(1.18);
+}
 .ann-breath{
   background:transparent;
   color:#dc2626;

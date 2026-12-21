@@ -318,7 +318,7 @@
     <strong>板书批注模式：</strong>
     <button type="button" data-ann-kind="breath" aria-pressed="true">放 V 换气记号</button>
     <button type="button" data-ann-kind="note" aria-pressed="false">放文字提示</button>
-    <span class="ann-hint">点击谱面任意位置添加 · 点击已有批注可删除（自动同步学生端）</span>
+    <span class="ann-hint">点击谱面任意位置添加 · 拖动已有批注可调整位置 · 点击已有批注可删除（自动同步学生端）</span>
     <button type="button" data-ann-done>完成</button>
   `;
   document.getElementById('scores')?.before(annBar);
@@ -354,7 +354,32 @@
     }
   }
 
+  let suppressNextScoreClick = false;
+  let activeDragCleanup = null;
+
+  function findPageAtPoint(clientX, clientY, fallbackPageEl) {
+    const pages = document.querySelectorAll('#scores .page');
+    for (const pg of pages) {
+      const r = pg.getBoundingClientRect();
+      if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+        return pg;
+      }
+    }
+    return fallbackPageEl;
+  }
+
+  function calcMarkPercent(pageEl, centerX, centerY) {
+    const target = pageEl.querySelector('img') || pageEl;
+    const rect = target.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    return {
+      x: Math.max(0.01, Math.min(0.99, (centerX - rect.left) / rect.width)),
+      y: Math.max(0.01, Math.min(0.99, (centerY - rect.top) / rect.height))
+    };
+  }
+
   function renderAnnotations() {
+    if (activeDragCleanup) activeDragCleanup();
     document.querySelectorAll('.annotation-layer').forEach(el => el.remove());
     document.querySelectorAll('#scores .page').forEach(pageEl => {
       const pageNum = Number(pageEl.dataset.page);
@@ -369,8 +394,86 @@
         mark.style.top = (item.y * 100) + '%';
         mark.textContent = item.kind === 'breath' ? 'V' : item.text;
         mark.title = item.kind === 'breath' ? '换气记号' : item.text;
+        let justDragged = false;
+        mark.addEventListener('pointerdown', e => {
+          if (!annotateMode || typeof ownerAccess === 'undefined' || !ownerAccess) return;
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          e.stopPropagation();
+          e.preventDefault();
+          if (activeDragCleanup) activeDragCleanup();
+
+          const pointerId = e.pointerId;
+          const startClientX = e.clientX;
+          const startClientY = e.clientY;
+          const mRect = mark.getBoundingClientRect();
+          const grabOffsetX = e.clientX - (mRect.left + mRect.width / 2);
+          const grabOffsetY = e.clientY - (mRect.top + mRect.height / 2);
+          let moved = false;
+
+          const onMove = ev => {
+            if (ev.pointerId !== pointerId) return;
+            const dx = ev.clientX - startClientX;
+            const dy = ev.clientY - startClientY;
+            if (!moved && Math.hypot(dx, dy) > 3) {
+              moved = true;
+              mark.classList.add('is-dragging');
+            }
+            if (!moved) return;
+            ev.preventDefault();
+            const targetPage = findPageAtPoint(ev.clientX, ev.clientY, pageEl);
+            if (targetPage !== mark.closest('.page')) {
+              const targetLayer = targetPage.querySelector('.annotation-layer');
+              if (targetLayer) targetLayer.append(mark);
+            }
+            const pos = calcMarkPercent(targetPage, ev.clientX - grabOffsetX, ev.clientY - grabOffsetY);
+            if (pos) {
+              mark.style.left = (pos.x * 100) + '%';
+              mark.style.top = (pos.y * 100) + '%';
+            }
+          };
+
+          const cleanup = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onCancel);
+            mark.classList.remove('is-dragging');
+            if (activeDragCleanup === cleanup) activeDragCleanup = null;
+          };
+
+          const onUp = ev => {
+            if (ev.pointerId !== pointerId) return;
+            ev.stopPropagation();
+            cleanup();
+            if (!moved) return;
+            justDragged = true;
+            suppressNextScoreClick = true;
+            setTimeout(() => { suppressNextScoreClick = false; }, 100);
+            const targetPage = findPageAtPoint(ev.clientX, ev.clientY, pageEl);
+            const targetPageNum = Number(targetPage.dataset.page) || pageNum;
+            const pos = calcMarkPercent(targetPage, ev.clientX - grabOffsetX, ev.clientY - grabOffsetY);
+            if (pos) {
+              item.page = targetPageNum;
+              item.x = pos.x;
+              item.y = pos.y;
+            }
+            renderAnnotations();
+            saveAnnotations();
+          };
+
+          const onCancel = ev => {
+            if (ev.pointerId !== pointerId) return;
+            cleanup();
+            if (moved) renderAnnotations();
+          };
+
+          activeDragCleanup = cleanup;
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onCancel);
+        });
         mark.onclick = e => {
           e.stopPropagation();
+          if (justDragged) { justDragged = false; return; }
           if (!annotateMode || typeof ownerAccess === 'undefined' || !ownerAccess) return;
           currentAnnotations = currentAnnotations.filter(a => a.id !== item.id);
           renderAnnotations();
@@ -383,12 +486,13 @@
   }
 
   document.getElementById('scores')?.addEventListener('click', e => {
+    if (suppressNextScoreClick) { suppressNextScoreClick = false; return; }
     if (!annotateMode || typeof ownerAccess === 'undefined' || !ownerAccess) return;
     const pageEl = e.target.closest('.page');
     if (!pageEl) return;
     const pageNum = Number(pageEl.dataset.page);
     if (!pageNum) return;
-    const rect = pageEl.getBoundingClientRect();
+    const rect = (pageEl.querySelector('img') || pageEl).getBoundingClientRect();
     const x = Math.max(0.01, Math.min(0.99, (e.clientX - rect.left) / rect.width));
     const y = Math.max(0.01, Math.min(0.99, (e.clientY - rect.top) / rect.height));
     let text = 'V';
