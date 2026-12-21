@@ -17,10 +17,52 @@
       ],
       "timelineSrc": "grid-timeline.json",
       "tracks": [
-        { "id": "I", "label": "I 声部", "src": "you_came_I.mp3" },
-        { "id": "II", "label": "II 声部", "src": "you_came_II.mp3" },
-        { "id": "III", "label": "III 声部", "src": "you_came_III.mp3" }
-      ]
+        {
+          "id": "I",
+          "label": "I 声部",
+          "src": "you_came_I.mp3"
+        },
+        {
+          "id": "II",
+          "label": "II 声部",
+          "src": "you_came_II.mp3"
+        },
+        {
+          "id": "III",
+          "label": "III 声部",
+          "src": "you_came_III.mp3"
+        }
+      ],
+      "gridTimelineRevision": "d8221166cb21862f"
+    },
+    {
+      "id": "chorus-1797867656585",
+      "title": "_1_合唱曲库_来自小红书网页版",
+      "subtitle": "2声部合唱",
+      "choralMode": "multi_part",
+      "base": "chorus/chorus-1797867656585/",
+      "pages": [
+        "page-1.jpg"
+      ],
+      "pdfSrc": "score.pdf",
+      "timelineSrc": "grid-timeline.json",
+      "accompanimentUrl": "",
+      "parts": [
+        {
+          "id": "part-1",
+          "name": "一声部",
+          "audioUrl": "part-1.m4a",
+          "sourceType": "piano_synth"
+        },
+        {
+          "id": "part-2",
+          "name": "二声部",
+          "audioUrl": "part-2.m4a",
+          "sourceType": "piano_synth"
+        }
+      ],
+      "studioAudioSrc": "part-1.m4a",
+      "created": 1797867656594
     }
   ]
 }

@@ -1545,6 +1545,9 @@ body.is-readonly [data-ev-wm-readonly]{display:block!important}
 .chorus-sidebar-group{margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.14)}
 .chorus-label{margin-top:0!important;color:#f5d68e!important;font-weight:700}
 .chorus-list{display:flex;flex-direction:column;gap:6px}
+.chorus-song-btn .song-row{gap:10px}
+.chorus-song-btn .song-title{padding-right:6px}
+.chorus-card-meta{display:inline-flex;align-items:center;gap:6px;flex:none}
 .chorus-badge{
   flex:none;font-size:11px;font-weight:700;padding:2px 7px;border-radius:999px;
   background:rgba(245,214,142,.22);color:#fde68a;border:1px solid rgba(245,214,142,.4);
@@ -1732,3 +1735,32 @@ body.is-readonly [data-ev-wm-readonly]{display:block!important}
 .ch-piano-badge.is-ready{color:#15694e;font-weight:600}
 .ch-piano-badge.is-stale{color:#9a6700;font-weight:600}
 .ch-piano-badge.is-error{color:#b42318;font-weight:600}
+
+/* 合唱编辑模式 · 多页简谱增量管理缩略图与保留音频提示 */
+.ch-mode-card.is-locked{opacity:.48;cursor:not-allowed;pointer-events:none}
+.ch-keep-audio-box{
+  padding:11px 14px;border-radius:10px;border:1px solid #cce6da;background:#f4faf7;
+  font-size:13px;line-height:1.55;color:#15694e;
+}
+.ch-pages-manager{display:flex;flex-direction:column;gap:8px;margin-bottom:4px}
+.ch-pages-tip{font-size:12px;line-height:1.5;padding:7px 10px;border-radius:8px}
+.ch-pages-tip.is-safe{background:#edf9f3;border:1px solid #b6e3ce;color:#145a44}
+.ch-pages-tip.is-warn{background:#fff8eb;border:1px solid #f3d19e;color:#8a5300}
+.ch-pages-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(122px,1fr));gap:8px}
+.ch-page-thumb-card{
+  display:flex;flex-direction:column;gap:5px;padding:6px;border-radius:10px;
+  border:1px solid var(--border);background:#fff;
+}
+.ch-page-thumb-preview{
+  height:110px;border-radius:7px;overflow:hidden;background:#f3f6f4;
+  display:flex;align-items:center;justify-content:center;
+}
+.ch-page-thumb-preview img{width:100%;height:100%;object-fit:contain;display:block}
+.ch-page-pdf-tag{
+  font-size:15px;font-weight:800;color:#b42318;background:#fee4e2;
+  padding:8px 14px;border-radius:8px;letter-spacing:1px;
+}
+.ch-page-thumb-meta{font-size:11.5px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch-page-thumb-actions{display:flex;gap:4px}
+.ch-pg-btn{flex:1;padding:3px 0!important;font-size:11.5px!important;min-width:0;text-align:center}
+.ch-pg-btn.is-danger{color:#b42318!important;border-color:#e4a1a1!important}
