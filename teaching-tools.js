@@ -760,16 +760,17 @@
           <span data-ev-notes-label>包含文字提示（演唱提示胶囊）</span>
         </label>
       </div>
-      <div class="ev-group">
+      <div class="ev-group" data-ev-wm-group>
         <p class="ev-group-title">水印设置</p>
-        <label class="ev-radio">
+        <label class="ev-radio" data-ev-wm-on>
           <input type="radio" name="evWatermark" value="on" checked>
           <span>有水印（视频正中央显示：小邓老师动态简谱）</span>
         </label>
-        <label class="ev-radio">
+        <label class="ev-radio" data-ev-wm-off>
           <input type="radio" name="evWatermark" value="off">
           <span>无水印</span>
         </label>
+        <p class="ev-wm-readonly" data-ev-wm-readonly hidden style="margin:4px 0 0;font-size:13px;color:#5f746b;">水印：已默认添加「小邓老师动态简谱」</p>
       </div>
       <div class="ev-progress-wrap" data-ev-progwrap hidden>
         <p class="ev-progress-text" data-ev-progtext>准备中…</p>
@@ -993,7 +994,23 @@
       }
     }
 
+    function syncWatermarkUI() {
+      const isTeacher = window.IS_TEACHER_MODE === true;
+      const wmOn = eq('[data-ev-wm-on]');
+      const wmOff = eq('[data-ev-wm-off]');
+      const wmReadonly = eq('[data-ev-wm-readonly]');
+      if (wmOn) wmOn.hidden = !isTeacher;
+      if (wmOff) wmOff.hidden = !isTeacher;
+      if (wmReadonly) wmReadonly.hidden = isTeacher;
+      if (!isTeacher) {
+        const onRadio = eq('input[name="evWatermark"][value="on"]');
+        if (onRadio) onRadio.checked = true;
+      }
+    }
+    syncWatermarkUI();
+
     function createScoreRenderer(imgs, totalDuration, withWatermark, cursorMode, annOpts) {
+      const useWatermark = window.IS_TEACHER_MODE === true ? !!withWatermark : true;
       const W = 1920, H = 1080;
       const canvas = document.createElement('canvas');
       canvas.width = W;
@@ -1163,7 +1180,7 @@
         }
 
         // 5. Center non-occluding watermark (multiply + 0.14 alpha keeps black notes & pink sweep crisp)
-        if (withWatermark) {
+        if (useWatermark) {
           ctx2d.save();
           ctx2d.globalCompositeOperation = 'multiply';
           ctx2d.globalAlpha = 0.14;
@@ -1384,10 +1401,11 @@
       const cursorMode = eq('input[name="evCursorMode"]:checked')?.value || 'sweep';
       const includeBreath = !!eq('input[name="evIncludeBreath"]')?.checked;
       const includeNotes = !!eq('input[name="evIncludeNotes"]')?.checked;
-      const withWatermark = (eq('input[name="evWatermark"]:checked')?.value || 'on') === 'on';
+      const selectedWatermark = (eq('input[name="evWatermark"]:checked')?.value || 'on') === 'on';
+      const useWatermark = window.IS_TEACHER_MODE === true ? selectedWatermark : true;
       const trackLabel = { original: '原唱', accompaniment: '纯伴奏', vocals: '纯人声' }[trackMode] || '原唱';
       const cursorLabel = cursorMode === 'highlight' ? '小节点亮' : '移动扫色';
-      const wmLabel = withWatermark ? '有水印' : '无水印';
+      const wmLabel = useWatermark ? '有水印' : '无水印';
       const filename = `${getSongTitleForFile()}-动态简谱-${trackLabel}-${cursorLabel}-${wmLabel}.mp4`;
 
       // Call native showSaveFilePicker synchronously inside user gesture
@@ -1418,7 +1436,7 @@
         const audioBuffer = await buildMixedAudio(trackMode);
         if (exportCancelled) throw new Error('CANCELLED');
 
-        const renderer = createScoreRenderer(imgs, audioBuffer.duration, withWatermark, cursorMode, { includeBreath, includeNotes });
+        const renderer = createScoreRenderer(imgs, audioBuffer.duration, useWatermark, cursorMode, { includeBreath, includeNotes });
         let blob = null;
         if (typeof VideoEncoder === 'function' && typeof AudioEncoder === 'function' && muxerLib) {
           try {
