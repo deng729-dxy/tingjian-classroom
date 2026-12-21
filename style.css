@@ -440,7 +440,19 @@ body.annotating-score .ann-mark.is-dragging{
 .hint-chip:hover{background:var(--accent-soft)}
 .diag-hints-box{margin:8px 0}
 .applied-hints-summary{color:var(--accent-strong);font-weight:600}
-body.student-mode .teacher-only{display:none!important}
+body.student-mode .teacher-only,
+body.is-readonly .teacher-only,
+body.is-readonly .teacher-controls,
+body.is-readonly .import-button,
+body.is-readonly .library-management,
+body.is-readonly .annotation-toolbar,
+body.is-readonly .teacher-tool-btn,
+body.is-readonly #annotateBtn,
+body.is-readonly #gridStudioBtn,
+body.is-readonly #routeCardBtn,
+body.is-readonly .song-select{display:none!important}
+body.is-readonly .ann-mark,
+body:not(.annotating-score) .ann-mark{cursor:default!important;pointer-events:none!important}
 
 /* Score pages & sweep */
 .scores-stage{display:flex;flex-direction:column;gap:18px}

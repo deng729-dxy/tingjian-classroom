@@ -323,24 +323,28 @@
   `;
   document.getElementById('scores')?.before(annBar);
 
+  const canEdit = () => window.IS_TEACHER_MODE === true && typeof ownerAccess !== 'undefined' && ownerAccess;
+
   function setAnnotateMode(on) {
+    if (on && window.IS_TEACHER_MODE !== true) on = false;
     annotateMode = !!on;
     document.body.classList.toggle('annotating-score', annotateMode);
     annBar.hidden = !annotateMode;
     annotateBtn.classList.toggle('is-active', annotateMode);
     annotateBtn.setAttribute('aria-pressed', String(annotateMode));
   }
-  annotateBtn.onclick = () => { if (typeof ownerAccess !== 'undefined' && ownerAccess) setAnnotateMode(!annotateMode); };
+  annotateBtn.onclick = () => { if (canEdit()) setAnnotateMode(!annotateMode); };
   annBar.querySelector('[data-ann-done]').onclick = () => setAnnotateMode(false);
   annBar.querySelectorAll('[data-ann-kind]').forEach(btn => {
     btn.onclick = () => {
+      if (!canEdit()) return;
       annotateKind = btn.dataset.annKind;
       annBar.querySelectorAll('[data-ann-kind]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
     };
   });
 
   async function saveAnnotations() {
-    if (!selectedSong || typeof ownerAccess === 'undefined' || !ownerAccess) return;
+    if (!canEdit() || !selectedSong) return;
     try {
       const r = await fetch('/api/admin/annotations', {
         method: 'PUT',
@@ -396,7 +400,7 @@
         mark.title = item.kind === 'breath' ? '换气记号' : item.text;
         let justDragged = false;
         mark.addEventListener('pointerdown', e => {
-          if (!annotateMode || typeof ownerAccess === 'undefined' || !ownerAccess) return;
+          if (!annotateMode || !canEdit()) return;
           if (e.pointerType === 'mouse' && e.button !== 0) return;
           e.stopPropagation();
           e.preventDefault();
@@ -471,10 +475,13 @@
           window.addEventListener('pointerup', onUp);
           window.addEventListener('pointercancel', onCancel);
         });
+        mark.addEventListener('contextmenu', e => {
+          if (window.IS_TEACHER_MODE !== true) { e.preventDefault(); e.stopPropagation(); }
+        });
         mark.onclick = e => {
           e.stopPropagation();
           if (justDragged) { justDragged = false; return; }
-          if (!annotateMode || typeof ownerAccess === 'undefined' || !ownerAccess) return;
+          if (!annotateMode || !canEdit()) return;
           currentAnnotations = currentAnnotations.filter(a => a.id !== item.id);
           renderAnnotations();
           saveAnnotations();
@@ -487,7 +494,7 @@
 
   document.getElementById('scores')?.addEventListener('click', e => {
     if (suppressNextScoreClick) { suppressNextScoreClick = false; return; }
-    if (!annotateMode || typeof ownerAccess === 'undefined' || !ownerAccess) return;
+    if (!annotateMode || !canEdit()) return;
     const pageEl = e.target.closest('.page');
     if (!pageEl) return;
     const pageNum = Number(pageEl.dataset.page);
@@ -507,6 +514,7 @@
   });
 
   window.tjSyncTeacherTools = function (isOwner) {
+    if (window.IS_TEACHER_MODE !== true) isOwner = false;
     annotateBtn.hidden = !isOwner;
     routeCardBtn.hidden = true;
     if (!isOwner) setAnnotateMode(false);
