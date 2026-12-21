@@ -890,7 +890,9 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .import-dialog::backdrop,.manual-editor::backdrop{background:rgba(12,32,28,.5);backdrop-filter:blur(6px)}
 .import-dialog h2{font-size:21px;font-weight:800}
 .drop-zone{border:2px dashed #cdb789;background:linear-gradient(180deg,#fffaf0,#fbf3e2);border-radius:16px;color:#6b5320;transition:background .2s,border-color .2s}
-.drop-zone:hover,.dragging{background:#f6ecd8;border-color:var(--gold)}
+.drop-zone:hover,.drop-zone.dragging,.dragging{background:#f6ecd8;border-color:var(--gold)}
+.drop-zone.has-files{border-style:solid;border-color:#25906f;background:linear-gradient(180deg,#f2fbf7,#e6f7ef);color:#134e3e}
+.photo-drop-zone{margin:8px 0 14px}
 #beginImport,.share-link-row button,.route-card-footer .route-apply-btn{background:linear-gradient(135deg,#25906f,var(--accent-strong));border-radius:999px;box-shadow:0 8px 18px rgba(30,122,98,.28)}
 .hint-chip{background:#fffaf0;border-color:#e8d4a8;color:#7a5b1c}
 .hint-chip:hover{background:var(--gold-soft)}
