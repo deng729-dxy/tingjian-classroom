@@ -921,8 +921,10 @@
     }
   }
 
+  const isSingleTrackChorus = () => !!(st.song?.isChorus && st.song?.choralMode !== 'full_split');
+
   function playBoth() {
-    if (st.song?.isChorus) {
+    if (isSingleTrackChorus()) {
       audio.play().catch(() => {});
       return;
     }
@@ -966,7 +968,7 @@
   audio.onplay = () => {
     st.playing = true;
     q('[data-gs-play]').textContent = 'Ⅱ 暂停 (Space)';
-    if (!st.song?.isChorus && audioVoc.paused && audioVoc.readyState >= 1) {
+    if (!isSingleTrackChorus() && audioVoc.paused && audioVoc.readyState >= 1) {
       syncVocTime(true);
       audioVoc.play().catch(() => {});
     }
@@ -1218,19 +1220,26 @@
     st.measureIdStart = 1;
 
     const isChorus = !!song.isChorus;
+    const isSingleChorus = isChorus && song.choralMode !== 'full_split';
     const revSuffix = song.mediaRevision ? '?v=' + encodeURIComponent(song.mediaRevision) : '';
     const trackSel = q('[data-gs-track]');
 
-    if (isChorus) {
-      // 合唱曲单轨试听：优先合奏轨，兜底第一声部
-      const chorusAudioUrl = st.base + (song.studioAudioSrc || song.tracks?.[0]?.src || 'you_came_I.mp3');
+    if (isSingleChorus) {
+      // 多声部合唱曲单轨试听：优先总伴奏/合奏轨，兜底首个已上传声部
+      const fallbackPartSrc = Array.isArray(song.parts) ? (song.parts.find(p => p?.audioUrl)?.audioUrl || '') : '';
+      const rawAudioSrc = song.studioAudioSrc || song.accompanimentUrl || fallbackPartSrc || song.tracks?.[0]?.src || '';
+      const chorusAudioUrl = rawAudioSrc ? (st.base + rawAudioSrc) : '';
       if (trackSel) trackSel.hidden = true;
       audio.muted = false;
       audio.volume = 1.0;
       audioVoc.pause();
       audioVoc.removeAttribute('src');
       audioVoc.muted = true;
-      if (audio.getAttribute('src') === chorusAudioUrl && audio.readyState >= 1) {
+      if (!chorusAudioUrl) {
+        pauseBoth();
+        audio.removeAttribute('src');
+        q('[data-gs-seek]').disabled = q('[data-gs-play]').disabled = q('[data-gs-back]').disabled = q('[data-gs-fwd]').disabled = true;
+      } else if (audio.getAttribute('src') === chorusAudioUrl && audio.readyState >= 1) {
         pauseBoth();
         seekBoth(0);
         enableAudioControls();
@@ -1241,8 +1250,8 @@
       }
     } else {
       if (trackSel) trackSel.hidden = false;
-      const accUrl = st.base + 'accompaniment.m4a' + revSuffix;
-      const vocUrl = st.base + 'vocals.m4a' + revSuffix;
+      const accUrl = st.base + (song.accompanimentUrl || 'accompaniment.m4a') + revSuffix;
+      const vocUrl = st.base + (song.vocalsUrl || 'vocals.m4a') + revSuffix;
       q('[data-gs-track]').value = 'reference';
       applyTrackMode('reference');
       const sameTrack = audio.getAttribute('src') === accUrl && audioVoc.getAttribute('src') === vocUrl;

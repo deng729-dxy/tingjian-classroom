@@ -1574,3 +1574,78 @@ body.is-readonly [data-ev-wm-readonly]{display:block!important}
 }
 .chorus-play-btn:disabled{opacity:.5;cursor:default}
 .chorus-status-pill{font-size:12.5px;color:var(--ink-muted);white-space:nowrap}
+
+/* 教师端「导入合唱曲目」弹窗与按钮 */
+.chorus-import-btn{margin:4px 0 10px!important}
+.chorus-import-dialog{width:min(760px,calc(100vw - 28px));max-height:90vh;overflow-y:auto}
+.ch-mode-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0 16px}
+.ch-mode-card{
+  display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:14px;
+  border:1.5px solid var(--border);background:var(--surface-soft);cursor:pointer;
+  transition:border-color .15s,background .15s,box-shadow .15s;
+}
+.ch-mode-card input[type="radio"]{margin-top:3px;accent-color:var(--accent);flex:none}
+.ch-mode-card-body{display:flex;flex-direction:column;gap:4px}
+.ch-mode-card-body strong{font-size:14px;color:var(--ink)}
+.ch-mode-card-body small{font-size:12px;line-height:1.5;color:var(--ink-muted)}
+.ch-mode-card.is-selected{
+  border-color:var(--accent);background:#effaf5;
+  box-shadow:0 4px 14px rgba(31,122,99,.14);
+}
+.ch-common-fields{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
+.ch-common-fields label{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600;color:var(--ink)}
+.ch-common-fields input[type="text"]{
+  width:100%;padding:9px 12px;border:1.5px solid var(--border);border-radius:10px;
+  font-size:14px;background:#fff;color:var(--ink);
+}
+.ch-mode-panel{margin:8px 0 14px;padding:14px;border-radius:14px;background:var(--surface-soft);border:1px solid var(--border)}
+.ch-submode-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.ch-sub-tab{
+  padding:7px 12px;border-radius:999px;border:1.5px solid var(--border);
+  background:#fff;font-size:13px;font-weight:600;color:var(--ink-muted);cursor:pointer;
+}
+.ch-sub-tab.is-active{border-color:var(--accent);background:var(--accent);color:#fff}
+.ch-dual-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ch-templates-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.ch-templates-label{font-size:13px;font-weight:700;color:var(--ink)}
+.ch-tpl-btn,.ch-add-part-btn{padding:6px 11px!important;font-size:12.5px!important}
+.ch-add-part-btn{margin-left:auto;border-color:var(--accent)!important;color:var(--accent-strong)!important}
+.ch-parts-list{display:flex;flex-direction:column;gap:10px;margin-bottom:12px}
+.ch-part-card{background:#fff;border:1px solid var(--border);border-radius:12px;padding:10px 12px}
+.ch-part-card-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.ch-part-idx{
+  font-size:12px;font-weight:700;color:var(--accent-strong);background:#e7f5ee;
+  padding:3px 8px;border-radius:999px;flex:none;
+}
+.ch-part-name-input{
+  flex:1;min-width:120px;padding:6px 10px;border:1.5px solid var(--border);
+  border-radius:8px;font-size:13.5px;font-weight:600;color:var(--ink);
+}
+.ch-part-del{padding:5px 10px!important;font-size:12px!important}
+.ch-part-source-tabs{display:flex;gap:6px;margin-bottom:8px}
+.ch-src-tab{
+  padding:5px 10px;border-radius:8px;border:1px solid var(--border);
+  background:var(--surface-soft);font-size:12.5px;font-weight:600;color:var(--ink-muted);cursor:pointer;
+}
+.ch-src-tab.is-active{background:#e7f5ee;border-color:#78d2b6;color:#114637}
+.ch-compact-drop{padding:12px 14px!important;margin:0!important;font-size:13px!important;flex:1}
+.ch-piano-placeholder{
+  padding:12px 14px;border-radius:10px;border:1.5px dashed #c8b68e;background:#fffaf0;
+  font-size:12.5px;line-height:1.6;color:#6c5a34;
+}
+.ch-piano-placeholder strong{display:block;margin-bottom:4px;color:#4e3f20}
+.ch-piano-placeholder p{margin:0!important}
+.ch-master-acc-wrap{margin-top:8px}
+.ch-master-acc-row{display:flex;align-items:center;gap:8px;margin-top:6px}
+.ch-import-footer{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+.ch-import-status{margin:0!important;font-size:13px;color:var(--ink-muted)}
+.ch-import-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}
+.ch-submit-btn{
+  border:0;border-radius:10px;padding:10px 20px;font-size:14px;font-weight:700;cursor:pointer;
+  background:linear-gradient(135deg,#25906f 0%,var(--accent-strong) 100%);color:#fff;
+  box-shadow:0 6px 16px rgba(30,122,98,.26);
+}
+.ch-submit-btn:disabled{opacity:.55;cursor:default}
+@media (max-width:640px){
+  .ch-mode-cards,.ch-dual-grid{grid-template-columns:1fr}
+}
