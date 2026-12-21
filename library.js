@@ -56,7 +56,69 @@ function canManage(song){if(!song||['uploading','processing','promoting'].includ
 function toggleSelection(id,checked){if(checked)selection.add(id);else selection.delete(id);renderManagement();}
 function addSelection(entry,id,title){const label=document.createElement('label');label.className='song-select';label.hidden=!managementMode;const input=document.createElement('input');input.type='checkbox';input.dataset.songId=id;input.checked=selection.has(id);input.disabled=managementBusy||!canManage(librarySongs.find(s=>s.id===id));input.setAttribute('aria-label','选择 '+title);input.onchange=()=>toggleSelection(id,input.checked);label.append(input);entry.prepend(label);entry.classList.toggle('selecting',!!managementMode);}
 function renderManagement(){const valid=new Set(manageableSongs().filter(canManage).map(s=>s.id));for(const id of selection)if(!valid.has(id))selection.delete(id);managementBar.querySelector('.management-selection').hidden=!managementMode;managementBar.querySelector('p').textContent=`已选 ${selection.size} 首 · ${managementMode==='delete'?'删除后可在回收区恢复':managementMode==='manual'?'一次选一首，录制局部人工路径':managementMode==='replace'?'一次选择一首，替换后自动重新对齐':'可分别修改编号文字与曲名'}`;managementBar.querySelectorAll('[data-mode]').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.mode===managementMode));b.disabled=managementBusy});managementBar.querySelector('[data-action="apply"]').textContent=managementMode==='delete'?'删除所选':managementMode==='manual'?'打开人工校准':managementMode==='replace'?'打开素材修改':'修改所选';managementBar.querySelector('[data-action="apply"]').disabled=!selection.size||managementBusy||(['replace','manual'].includes(managementMode)&&selection.size!==1);managementBar.querySelectorAll('[data-action]').forEach(b=>{if(b.dataset.action!=='apply')b.disabled=managementBusy});builtinCheckbox.hidden=!ownerAccess||!managementMode||builtinHidden;builtinInput.checked=selection.has('builtin');builtinInput.disabled=managementBusy;document.querySelectorAll('.library-entry').forEach(entry=>{entry.classList.toggle('selecting',!!managementMode);const label=entry.querySelector('.song-select');if(label)label.hidden=!managementMode;const input=label?.querySelector('input');if(input){input.checked=selection.has(input.dataset.songId);input.disabled=managementBusy||!canManage(librarySongs.find(s=>s.id===input.dataset.songId))}});}
-managementBar.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{managementMode=managementMode===b.dataset.mode?'':b.dataset.mode;selection.clear();refreshLibrary();renderManagement()});
+managementBar.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
+ const activeChorus=typeof window.tjGetActiveChorusSong==='function'?window.tjGetActiveChorusSong():null;
+ if(activeChorus&&IS_TEACHER_MODE&&ownerAccess){
+  managementMode='';selection.clear();renderManagement();
+  if(b.dataset.mode==='replace'){
+   if(typeof window.tjOpenChorusEditModal==='function')window.tjOpenChorusEditModal(activeChorus);
+   return;
+  }
+  if(b.dataset.mode==='rename'){
+   renameDialog.replaceChildren();
+   const form=document.createElement('form');
+   const h2=document.createElement('h2');h2.textContent=`改名 · 合唱曲目《${activeChorus.title}》`;
+   const hint=document.createElement('p');hint.className='hint';hint.textContent='当前操作对象为合唱曲目（不会影响上方单声部曲库）。';
+   const titleLbl=document.createElement('label');titleLbl.textContent='合唱曲目名称';
+   const titleInp=document.createElement('input');titleInp.type='text';titleInp.maxLength=100;titleInp.required=true;titleInp.value=activeChorus.title||'';
+   titleLbl.append(titleInp);
+   const subLbl=document.createElement('label');subLbl.textContent='副标题（选填）';
+   const subInp=document.createElement('input');subInp.type='text';subInp.maxLength=80;subInp.value=activeChorus.subtitle||'';
+   subLbl.append(subInp);
+   const msg=document.createElement('p');msg.setAttribute('role','alert');
+   const save=document.createElement('button');save.type='submit';save.textContent='保存修改';
+   const cancel=document.createElement('button');cancel.type='button';cancel.textContent='取消';cancel.onclick=()=>renameDialog.close();
+   form.append(h2,hint,titleLbl,subLbl,msg,save,cancel);
+   form.onsubmit=async e=>{
+    e.preventDefault();save.disabled=cancel.disabled=true;msg.textContent='';
+    try{
+     const r=await fetch('/api/admin/chorus/rename',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:activeChorus.id,title:titleInp.value,subtitle:subInp.value})});
+     const d=await r.json();if(!r.ok)throw Error(d.error||'改名失败');
+     renameDialog.close();
+     if(typeof window.tjOnChorusRenamed==='function')await window.tjOnChorusRenamed(d.song);
+     status(`合唱曲目《${d.song.title}》已改名，公开课堂正在自动更新。`);
+    }catch(err){msg.textContent=err.message;save.disabled=cancel.disabled=false;}
+   };
+   renameDialog.append(form);renameDialog.showModal();
+   return;
+  }
+  if(b.dataset.mode==='delete'){
+   renameDialog.replaceChildren();
+   const h2=document.createElement('h2');h2.textContent=`删除合唱曲目《${activeChorus.title}》？`;
+   const hint=document.createElement('p');hint.textContent='确认后将把该合唱曲目移入「回收区」，以后可以随时恢复；仅在回收区执行「彻底删除」时才会清理本地简谱图片、跟谱数据和音频文件。';
+   const msg=document.createElement('p');msg.setAttribute('role','alert');
+   const confirmBtn=document.createElement('button');confirmBtn.textContent='确认移入回收区';
+   const cancel=document.createElement('button');cancel.textContent='取消';cancel.onclick=()=>renameDialog.close();
+   confirmBtn.onclick=async()=>{
+    confirmBtn.disabled=cancel.disabled=true;msg.textContent='';
+    try{
+     if(typeof window.tjLeaveChorus==='function')window.tjLeaveChorus();
+     pause();$('reference').pause();
+     const r=await fetch('/api/admin/chorus/song?id='+encodeURIComponent(activeChorus.id),{method:'DELETE'});
+     const d=await r.json();if(!r.ok)throw Error(d.error||'删除失败');
+     renameDialog.close();
+     if(typeof window.tjRefreshChorusCatalog==='function')await window.tjRefreshChorusCatalog();
+     resetTracks();selectedSong=null;initialSongLoaded=false;
+     await refreshLibrary();
+     status(`合唱曲目《${activeChorus.title}》已移入回收区，公开课堂正在自动更新。`);
+    }catch(err){msg.textContent=err.message;confirmBtn.disabled=cancel.disabled=false;}
+   };
+   renameDialog.append(h2,hint,msg,confirmBtn,cancel);renameDialog.showModal();
+   return;
+  }
+ }
+ managementMode=managementMode===b.dataset.mode?'':b.dataset.mode;selection.clear();refreshLibrary();renderManagement();
+});
 managementBar.querySelector('[data-action="cancel"]').onclick=()=>{managementMode='';selection.clear();renderManagement()};
 managementBar.querySelector('[data-action="all"]').onclick=()=>{const songs=manageableSongs().filter(canManage);if(songs.every(s=>selection.has(s.id)))selection.clear();else songs.forEach(s=>selection.add(s.id));renderManagement()};
 const renameDialog=document.createElement('dialog');renameDialog.className='import-dialog batch-rename-dialog';document.body.append(renameDialog);
@@ -65,14 +127,27 @@ managementBar.querySelector('[data-action="apply"]').onclick=()=>{const songs=ma
 renameDialog.addEventListener('cancel',e=>{if(managementBusy)e.preventDefault()});
 let lastLibrarySignature='';
 function updateActiveSongHighlight(){
- const activeId=selectedSong?.id||'';
- document.querySelectorAll('aside .song').forEach(btn=>{
-  btn.classList.toggle('is-active',btn.dataset.songId===activeId);
+ const activeChorus=typeof window.tjGetActiveChorusSong==='function'?window.tjGetActiveChorusSong():null;
+ const activeId=activeChorus?'':(selectedSong?.id||'');
+ document.querySelectorAll('aside > .song[data-song-id], .library-list .song[data-song-id]').forEach(btn=>{
+  btn.classList.toggle('is-active',!!activeId&&btn.dataset.songId===activeId);
+ });
+ document.querySelectorAll('.chorus-list .song[data-chorus-id]').forEach(btn=>{
+  btn.classList.toggle('is-active',!!activeChorus&&btn.dataset.chorusId===activeChorus.id);
  });
  const total=(builtinHidden?0:1)+librarySongs.filter(s=>ownerAccess||s.state==='ready').length;
  const labelEl=document.querySelector('aside .label');
  if(labelEl)labelEl.textContent=`曲目列表 · ${String(total).padStart(2,'0')}`;
 }
+window.tjClearSoloSelection=function(){
+ resetTracks();
+ selectedSong=null;
+ managementMode='';
+ selection.clear();
+ renderManagement();
+ updateActiveSongHighlight();
+};
+window.tjUpdateSidebarHighlight=updateActiveSongHighlight;
 async function refreshLibrary(){try{const [stateResponse,r]=await Promise.all([fetch('library-state.json?v='+Date.now(),{cache:'no-store'}),fetch('catalog.json?v='+Date.now(),{cache:'no-store'})]);if(stateResponse.ok){const state=await stateResponse.json();builtinHidden=!!state.builtinHidden;builtinLabel=state.builtinLabel||'';if(state.builtinTitle){firstTitle=state.builtinTitle;document.querySelector('aside > .song').firstChild.textContent=firstTitle+' ';if(selectedSong?.id==='builtin')document.querySelector('header h1').textContent=firstTitle;}document.querySelector('aside > .song').firstChild.textContent=(builtinLabel?builtinLabel+' · ':'')+firstTitle+' ';document.querySelector('aside > .song').hidden=builtinHidden;}if(!r.ok)return;librarySongs=await r.json();if(!initialSongLoaded){initialSongLoaded=true;const targetSongId=new URLSearchParams(location.search).get('song');const linked=targetSongId&&librarySongs.find(s=>s.id===targetSongId&&s.state==='ready');if(linked)loadSong(linked);else if(librarySongs.some(s=>s.state==='ready'))loadSong(librarySongs.find(s=>s.state==='ready'));else if(!builtinHidden)loadSong({id:'builtin',title:firstTitle,base:'assets/',reference:'assets/mv-reference.m4a'});else emptyLibrary()}const sig=JSON.stringify({owner:ownerAccess,mode:managementMode,builtinHidden,builtinLabel,firstTitle,songs:librarySongs.map(s=>[s.id,s.title,s.displayLabel,s.state,s.stage,s.progress,s.alignmentState,s.manualRangeCount,s.cloudSync,s.cloudMessage,s.replacement?.status,s.replacement?.progress])});if(sig!==lastLibrarySignature){lastLibrarySignature=sig;songList.replaceChildren();librarySongs.forEach((song,i)=>{const b=document.createElement('button');b.className='song';b.dataset.songId=song.id;const row=document.createElement('span');row.className='song-row';const title=document.createElement('span');title.className='song-title';title.textContent=`${song.displayLabel??('曲目 '+(i+2))}${(song.displayLabel??('曲目 '+(i+2)))?' · ':''}${song.title}`;row.append(title);if(ownerAccess){const dot=document.createElement('i');const syncState=song.state!=='ready'||song.alignmentState==='processing'||song.cloudSync==='uploading'||song.cloudSync==='pending'?'syncing':song.cloudSync==='synced'?'synced':'error';dot.className='sync-dot is-'+syncState;dot.title=song.state!=='ready'?(song.stage||'处理中'):song.alignmentState==='processing'?'正在重新对齐':song.cloudSync==='synced'?'已同步上线':(song.cloudMessage||'同步待重试');row.append(dot);}b.append(row);if(ownerAccess&&(song.state!=='ready'||song.alignmentState==='processing'||song.replacement)){const sub=document.createElement('small');sub.textContent=song.state!=='ready'?(song.stage||'处理中…'):song.alignmentState==='processing'?'正在重新对齐…':(song.replacement.message+(song.replacement.status==='processing'?' ('+song.replacement.progress+'%)':''));b.append(sub);}b.disabled=song.state!=='ready';b.onclick=()=>loadSong(song);const entry=document.createElement('div');entry.className='library-entry';entry.append(b);if(ownerAccess&&song.replacement&&['uploading','processing','failed'].includes(song.replacement.status)){const details=document.createElement('button');details.className='delete-song';details.textContent='查看素材更新';details.onclick=()=>openMaterials(song);entry.append(details)}addSelection(entry,song.id,song.title);songList.append(entry)});renderManagement();}updateActiveSongHighlight();observeMaterialUpdates();if(!manualEditorOpen&&selectedSong){const current=librarySongs.find(s=>s.id===selectedSong.id);if(current&&(current.manualFollowRevision||0)!==(selectedSong.manualFollowRevision||0)){selectedSong.manualFollowRevision=current.manualFollowRevision;readManualForSong(current);}}const current=librarySongs.find(s=>s.id===importId);if(current&&!transferring)importPercent(current.progress||0,current.stage+'（处理阶段估算）');const running=librarySongs.find(s=>s.state==='processing');if(!current&&!transferring&&running)$('importProgress').textContent=running.stage;}catch{}}
 function resetTracks(){if(typeof window.tjRevokeAudioBlobs==='function')window.tjRevokeAudioBlobs();bufferProgress.reset();seekController.cancel();seekEpoch++;dragging=false;previewTime=null;pause();$('reference').pause();if(typeof window.tjResetABLoop==='function')window.tjResetABLoop();audios.forEach(a=>{a.removeAttribute('src');delete a.dataset.pendingSrc;delete a.dataset.originSrc;a.playbackRate=1});events=[];activeManual=null;activeTimeline=null;activeGrid=null;activeBeats=[];lastNote=-1;lastFollowLine='';lastGridRow=-1;pitchCandidates=[];duration=0;$('seek').disabled=true;$('play').disabled=true;activeLyric=-1;$('speed').value='1';$('bg').value='100';$('vg').value='50';volume();}
 const songMapCache=new Map(),songManualCache=new Map(),songTimelineCache=new Map(),songGridCache=new Map();
@@ -360,7 +435,7 @@ async function loginOwner(key){if(!IS_TEACHER_MODE)return;const response=await f
 $('ownerLoginForm').onsubmit=async e=>{e.preventDefault();if(!IS_TEACHER_MODE)return;try{await loginOwner($('ownerKey').value)}catch(error){$('ownerMessage').textContent=error.message}};
 teacherLogout.onclick=async()=>{await fetch('/api/admin/logout',{method:'POST'});await setOwner(false);status('已退出教师管理。');};
 const recycleDialog=document.createElement('dialog');recycleDialog.className='import-dialog';document.body.append(recycleDialog);
-recycleButton.onclick=async()=>{if(!IS_TEACHER_MODE||!ownerAccess)return;try{const r=await fetch('/api/admin/trash');const entries=await r.json();if(!r.ok)throw Error(entries.error);recycleDialog.replaceChildren();const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>recycleDialog.close();const title=document.createElement('h2');title.textContent='曲目回收区';recycleDialog.append(close,title);if(!entries.length){const p=document.createElement('p');p.textContent='回收区为空';recycleDialog.append(p)}entries.forEach(entry=>{const p=document.createElement('p');p.textContent=entry.title+' ';const restore=document.createElement('button');restore.textContent='恢复';restore.onclick=async()=>{restore.disabled=true;try{const response=await fetch('/api/admin/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entry:entry.entry})});const data=await response.json();if(!response.ok)throw Error(data.error);recycleDialog.close();initialSongLoaded=!!selectedSong;await refreshLibrary();status('曲目已恢复，正在自动同步公开课堂。')}catch(error){status(error.message);restore.disabled=false}};p.append(restore);recycleDialog.append(p)});recycleDialog.showModal();}catch(error){status(error.message)}};
+recycleButton.onclick=async()=>{if(!IS_TEACHER_MODE||!ownerAccess)return;try{const r=await fetch('/api/admin/trash');const entries=await r.json();if(!r.ok)throw Error(entries.error);recycleDialog.replaceChildren();const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>recycleDialog.close();const title=document.createElement('h2');title.textContent='曲目回收区';recycleDialog.append(close,title);if(!entries.length){const p=document.createElement('p');p.textContent='回收区为空';recycleDialog.append(p)}entries.forEach(entry=>{const p=document.createElement('p');p.style.cssText='display:flex;align-items:center;gap:8px;flex-wrap:wrap;';const tag=entry.kind==='chorus'?'【合唱】':'【单声部】';const nameSpan=document.createElement('span');nameSpan.style.flex='1';nameSpan.textContent=tag+entry.title;const restore=document.createElement('button');restore.textContent='恢复';restore.onclick=async()=>{restore.disabled=true;try{const response=await fetch('/api/admin/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entry:entry.entry})});const data=await response.json();if(!response.ok)throw Error(data.error);recycleDialog.close();if(data.kind==='chorus'&&typeof window.tjRefreshChorusCatalog==='function')await window.tjRefreshChorusCatalog();initialSongLoaded=!!selectedSong;await refreshLibrary();status((entry.kind==='chorus'?'合唱曲目':'曲目')+'已恢复，正在自动同步公开课堂。')}catch(error){status(error.message);restore.disabled=false}};p.append(nameSpan,restore);if(entry.entry!=='builtin'){const purge=document.createElement('button');purge.textContent='彻底删除';purge.style.cssText='color:#b42318;border-color:#e4a1a1;';purge.onclick=async()=>{if(!confirm(`确定彻底删除${entry.kind==='chorus'?'合唱曲目':'单声部曲目'}《${entry.title}》吗？\n\n此操作将永久清理本地对应的简谱图片、跟谱数据和音频文件，不可恢复。`))return;purge.disabled=restore.disabled=true;try{const response=await fetch('/api/admin/trash/purge',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entry:entry.entry})});const data=await response.json();if(!response.ok)throw Error(data.error);p.remove();if(!recycleDialog.querySelectorAll('p').length){const empty=document.createElement('p');empty.textContent='回收区为空';recycleDialog.append(empty)}status(`已彻底删除${entry.kind==='chorus'?'合唱曲目':'曲目'}《${entry.title}》并清理本地文件。`)}catch(error){status(error.message);purge.disabled=restore.disabled=false}};p.append(purge);}recycleDialog.append(p)});recycleDialog.showModal();}catch(error){status(error.message)}};
 (async()=>{
  teacherControls.hidden=!IS_TEACHER_MODE;
  document.body.classList.toggle('student-mode',!IS_TEACHER_MODE);
@@ -412,7 +487,7 @@ async function readManualForSong(song){
 function renderManualFallback(song){if(selectedSong?.id!==song.id)return;scoreMode=true;events=[];$('scores').dataset.mode='manual_only';$('scores').replaceChildren();const message=document.createElement('p');message.className='notice teacher-only';message.textContent='自动定位暂不可用；人工片段按教师记录播放，未录制的时段不显示指示条。';if(ownerAccess)$('scores').append(message);const pages=activeManual.pages||[...new Set(activeManual.tracks.map(t=>t.page))].sort((a,b)=>a-b).map(p=>'page-'+p+'.jpg');pages.forEach((name,i)=>{const page=document.createElement('div');page.className='page';page.dataset.page=i+1;const img=document.createElement('img');img.src=versionedUrl((song.base||`library/${song.id}/`)+name,song);img.alt='原谱第'+(i+1)+'页';const bar=document.createElement('div');bar.className='follow-bar';bar.hidden=true;page.append(img,bar);$('scores').append(page)});$('mapStatus').textContent='教师人工片段';}
 
 const syncButton=document.createElement('button');syncButton.textContent='公网同步';syncButton.className='teacher-tool-btn';syncButton.hidden=true;managementBar.querySelector('.management-modes').append(syncButton);
-syncButton.onclick=async()=>{if(!IS_TEACHER_MODE||!ownerAccess)return;try{const r=await fetch('/api/admin/sync');const d=await r.json();if(!r.ok)throw Error(d.error);const box=document.createElement('dialog');box.className='import-dialog';const title=document.createElement('h2');title.textContent='公网同步状态';box.append(title);for(const j of d.songs){const p=document.createElement('p');p.textContent=j.title+'：'+(j.message||j.state||'等待同步')+(j.lastSuccessAt?'；最近成功：'+new Date(j.lastSuccessAt).toLocaleString():'');box.append(p)}const retry=document.createElement('button');retry.textContent='立即同步到公开网站';retry.onclick=async()=>{retry.disabled=true;try{const r=await fetch('/api/admin/sync',{method:'POST'});if(!r.ok)throw Error('同步请求失败');retry.textContent='已加入同步队列，可关闭窗口';}catch(e){retry.textContent=e.message;retry.disabled=false}};const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>box.close();box.append(retry,close);box.onclose=()=>box.remove();document.body.append(box);box.showModal()}catch(e){status(e.message)}};
+syncButton.onclick=async()=>{if(!IS_TEACHER_MODE||!ownerAccess)return;try{const r=await fetch('/api/admin/sync');const d=await r.json();if(!r.ok)throw Error(d.error);const box=document.createElement('dialog');box.className='import-dialog';const title=document.createElement('h2');title.textContent='公网同步状态';box.append(title);if(Array.isArray(d.largeFiles)&&d.largeFiles.length){const warn=document.createElement('div');warn.style.cssText='padding:10px 12px;margin:8px 0 12px;border-radius:10px;background:#fff7ed;border:1.5px solid #f59e0b;color:#9a3412;font-size:13px;line-height:1.55;';const strong=document.createElement('strong');strong.textContent='⚠ 检测到体积超过 15 MB 的合唱音频文件：';warn.append(strong);const ul=document.createElement('ul');ul.style.cssText='margin:6px 0 0;padding-left:18px;';d.largeFiles.forEach(f=>{const li=document.createElement('li');li.textContent=`《${f.title}》${f.file}（${f.sizeMB} MB${f.isWav?' · 未压缩 WAV，建议转为 M4A/MP3 后再同步':''}）`;ul.append(li)});warn.append(ul);box.append(warn);}const soloTitle=document.createElement('p');soloTitle.style.cssText='font-weight:700;margin:8px 0 4px;';soloTitle.textContent=`单声部曲库（${(d.songs||[]).length} 首）`;box.append(soloTitle);for(const j of (d.songs||[])){const p=document.createElement('p');p.textContent=j.title+'：'+(j.message||j.state||'等待同步')+(j.lastSuccessAt?'；最近成功：'+new Date(j.lastSuccessAt).toLocaleString():'');box.append(p)}if(Array.isArray(d.chorusSongs)&&d.chorusSongs.length){const chTitle=document.createElement('p');chTitle.style.cssText='font-weight:700;margin:12px 0 4px;';chTitle.textContent=`合唱专栏（${d.chorusSongs.length} 首）`;box.append(chTitle);for(const c of d.chorusSongs){const p=document.createElement('p');p.textContent='【合唱】'+c.title+'：'+(c.message||c.state||'待同步')+(c.lastSuccessAt?'；最近成功：'+new Date(c.lastSuccessAt).toLocaleString():'');box.append(p)}}const retry=document.createElement('button');retry.textContent='立即同步到公开网站';retry.onclick=async()=>{retry.disabled=true;try{const r=await fetch('/api/admin/sync',{method:'POST'});if(!r.ok)throw Error('同步请求失败');retry.textContent='已加入同步队列，可关闭窗口';if(typeof window.tjRefreshChorusSyncDots==='function')window.tjRefreshChorusSyncDots();}catch(e){retry.textContent=e.message;retry.disabled=false}};const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>box.close();box.append(retry,close);box.onclose=()=>box.remove();document.body.append(box);box.showModal()}catch(e){status(e.message)}};
 
 window.tjApplyGridTimeline=async function(songId,payload){
  if(!IS_TEACHER_MODE)return;
