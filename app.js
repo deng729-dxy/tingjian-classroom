@@ -187,7 +187,7 @@ let warmedFor='';
 // 顺序很重要：先设 preload 再设 src，只触发一次加载。
 // 之前先 src 再 load() 会让浏览器连续加载两次，第一次被中止后它会从中间位置续传，
 // 换歌时容易拿到不带文件头的片段而报“格式不支持”。
-function warmTracks(){audios.forEach(a=>{const pending=a.dataset.pendingSrc;if(!pending)return;a.preload='auto';a.src=pending;delete a.dataset.pendingSrc});const key=audios.map(a=>a.currentSrc||a.getAttribute('src')||'').join('|');if(!key||warmedFor===key)return;warmedFor=key;audios.forEach(a=>{if(!(a.currentSrc||a.getAttribute('src')))return;if(a.preload!=='auto'){a.preload='auto';a.load()}});bufferProgress.start();}
+function warmTracks(){const needResolve=typeof window.tjResolveCachedAudio==='function'&&typeof selectedSong!=='undefined'&&selectedSong&&typeof window.tjIsSongCached==='function'&&window.tjIsSongCached(selectedSong.id)&&!('serviceWorker'in navigator&&navigator.serviceWorker.controller);audios.forEach(a=>{const pending=a.dataset.pendingSrc;if(!pending)return;delete a.dataset.pendingSrc;a.preload='auto';if(needResolve){window.tjResolveCachedAudio(pending).then(blobUrl=>{if(!a.getAttribute('src'))a.src=blobUrl||pending;}).catch(()=>{if(!a.getAttribute('src'))a.src=pending;});}else{a.src=pending;}});const key=audios.map(a=>a.currentSrc||a.getAttribute('src')||'').join('|');if(!key||warmedFor===key)return;warmedFor=key;audios.forEach(a=>{if(!(a.currentSrc||a.getAttribute('src')))return;if(a.preload!=='auto'){a.preload='auto';a.load()}});bufferProgress.start();}
 // CDN（jsDelivr）在个别网络下会被拦；这首曲子的地址一旦取不到，
 // 就把这一轨换回本站 GitHub Pages 地址再加载一次，不让整首歌卡死。
 function switchToOrigin(a){

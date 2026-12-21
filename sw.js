@@ -6,6 +6,7 @@ const AUDIO_VERSION = 'v4';
 const ASSET_VERSION = 'v22';
 const AUDIO = 'tj-audio-' + AUDIO_VERSION;
 const ASSET = 'tj-asset-' + ASSET_VERSION;
+const SONGS_CACHE = 'tingjian-songs-v1';
 const DEV = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(self.location.hostname);
 // 公开站音频走 jsDelivr：国内实测 200~300KB/s，GitHub Pages 只有 10~60KB/s。
 // 这些 CDN 上的音频同样要能被缓存，否则断网和换歌会退回慢线路。
@@ -16,7 +17,7 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k.indexOf('tj-') === 0 && k !== AUDIO && k !== ASSET).map(k => caches.delete(k)));
+    await Promise.all(keys.filter(k => k.indexOf('tj-') === 0 && k !== AUDIO && k !== ASSET && k !== SONGS_CACHE).map(k => caches.delete(k)));
     await self.clients.claim();
   })());
 });
@@ -59,7 +60,16 @@ function isBinary(path) { return /\.(webp|jpg|jpeg|png|pdf|ico)$/i.test(path); }
 function isJson(path) { return /\.json$/i.test(path); }
 function isCode(path) { return /\.(js|css)$/i.test(path); }
 
+async function matchSongsCache(url) {
+  try {
+    const sc = await caches.open(SONGS_CACHE);
+    return (await sc.match(url)) || (await sc.match(url, { ignoreSearch: true })) || null;
+  } catch (e) { return null; }
+}
+
 async function cacheFirst(name, req) {
+  const songHit = await matchSongsCache(req.url);
+  if (songHit) return songHit;
   const cache = await caches.open(name);
   let hit = await cache.match(req.url);
   if (!hit) {
@@ -87,6 +97,8 @@ async function staleWhileRevalidate(name, req) {
 // 若按完整 URL 存缓存，一节课下来会堆出上千条。这里按“路径”归一化存，
 // 只保留最新一份，既保证秒开也不撑爆配额。
 async function swrJson(req) {
+  const songHit = await matchSongsCache(req.url);
+  if (songHit) return songHit;
   const url = new URL(req.url);
   const key = url.origin + url.pathname;
   const cache = await caches.open(ASSET);
@@ -126,10 +138,11 @@ function offlineAnswer(req) {
 // 音频：整首已缓存时按 Range 回 206 切片，浏览器才会认为“可拖动”。
 // 任何异常都退回网络请求，避免一次响应失败被浏览器判成“格式不支持”。
 async function audioResponse(req, fromCdn) {
-  // 本机教师端（127.0.0.1）曲库里的原始 m4a 索引在文件尾部，浏览器换歌时会带
-  // 非零偏移来取，缓存层无法满足，故本机一律走原路径；公开站音频已 faststart。
-  if (DEV && !fromCdn) return fetch(req);
   try {
+    const songHit = await matchSongsCache(req.url);
+    if (songHit) return await sliceFromCache(songHit, req);
+    // 本机教师端（127.0.0.1）未手动离线缓存时一律走原路径
+    if (DEV && !fromCdn) return fetch(req);
     const cache = await caches.open(AUDIO);
     let hit = await cache.match(req.url);
     if (!hit) hit = await cache.match(req.url, { ignoreSearch: true });
