@@ -3,7 +3,7 @@
 // 换歌回来、断网、Pages 缓存过期时都不再重新下载。
 // 资源与音频分开版本：升级脚本缓存时不必让用户重下几十兆音频。
 const AUDIO_VERSION = 'v4';
-const ASSET_VERSION = 'v22';
+const ASSET_VERSION = 'v20261221';
 const AUDIO = 'tj-audio-' + AUDIO_VERSION;
 const ASSET = 'tj-asset-' + ASSET_VERSION;
 const SONGS_CACHE = 'tingjian-songs-v1';
@@ -12,7 +12,9 @@ const DEV = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(self.location.ho
 // 这些 CDN 上的音频同样要能被缓存，否则断网和换歌会退回慢线路。
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'fastly.jsdelivr.net', 'gcore.jsdelivr.net', 'testingcf.jsdelivr.net'];
 
-self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('install', event => {
+  event.waitUntil(self.skipWaiting());
+});
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
@@ -59,6 +61,7 @@ function isAudio(path) { return /\.(m4a|mp3|aac|wav)$/i.test(path); }
 function isBinary(path) { return /\.(webp|jpg|jpeg|png|pdf|ico)$/i.test(path); }
 function isJson(path) { return /\.json$/i.test(path); }
 function isCode(path) { return /\.(js|css)$/i.test(path); }
+function isHtml(path) { return /\.html?$/i.test(path); }
 
 async function matchSongsCache(url) {
   try {
@@ -82,33 +85,23 @@ async function cacheFirst(name, req) {
   return res;
 }
 
-async function staleWhileRevalidate(name, req) {
-  const cache = await caches.open(name);
-  const hit = await cache.match(req.url);
-  const update = fetch(req).then(res => {
-    if (res && res.ok) cache.put(req.url, res.clone()).catch(() => {});
-    return res;
-  }).catch(() => null);
-  if (hit) return hit;
-  return (await update) || offlineAnswer(req);
-}
-
 // 线上会每 15 秒轮询 library-state.json?v=时间戳，查询串每次都变；
 // 若按完整 URL 存缓存，一节课下来会堆出上千条。这里按“路径”归一化存，
-// 只保留最新一份，既保证秒开也不撑爆配额。
-async function swrJson(req) {
-  const songHit = await matchSongsCache(req.url);
-  if (songHit) return songHit;
+// 只保留最新一份：有网优先拉取最新，断网时回退到单曲离线缓存或本地缓存。
+async function networkFirstJson(req) {
   const url = new URL(req.url);
   const key = url.origin + url.pathname;
   const cache = await caches.open(ASSET);
-  const hit = await cache.match(key);
-  const update = fetch(req).then(res => {
+  try {
+    const res = await fetch(req);
     if (res && res.ok) cache.put(key, res.clone()).catch(() => {});
     return res;
-  }).catch(() => null);
-  if (hit) return hit;
-  return (await update) || offlineAnswer(req);
+  } catch (error) {
+    const songHit = await matchSongsCache(req.url);
+    if (songHit) return songHit;
+    const hit = await cache.match(key);
+    return hit || offlineAnswer(req);
+  }
 }
 
 async function networkFirst(name, req) {
@@ -118,7 +111,7 @@ async function networkFirst(name, req) {
     if (res && res.ok) cache.put(req.url, res.clone()).catch(() => {});
     return res;
   } catch (error) {
-    const hit = await cache.match(req.url);
+    const hit = (await cache.match(req.url)) || (await cache.match(req.url, { ignoreSearch: true }));
     return hit || offlineAnswer(req);
   }
 }
@@ -205,20 +198,19 @@ self.addEventListener('fetch', event => {
 
   if (!sameOrigin && !fromCdn) return;
   if (fromCdn) {
-    // 脚本/样式也走 CDN（GitHub Pages 单个文件冷缓存可达 15 秒），
-    // 所以这些响应同样要进缓存，否则断网时页面就成空白。
+    // 音频与简谱图片保持 Cache-First；代码与 JSON 清单统一 Network-First
     if (isAudio(path)) event.respondWith(audioResponse(req, true));
-    else if (isCode(path)) event.respondWith(staleWhileRevalidate(ASSET, req));
-    else if (isJson(path)) event.respondWith(swrJson(req));
     else if (isBinary(path)) event.respondWith(cacheFirst(ASSET, req));
+    else if (isCode(path)) event.respondWith(networkFirst(ASSET, req));
+    else if (isJson(path)) event.respondWith(networkFirstJson(req));
     return;
   }
 
-  if (req.mode === 'navigate') { event.respondWith(networkFirst(ASSET, req)); return; }
-  // 本机教师端用接口取列表：读接口也要能离线回放缓存，否则断网时曲目列表空白。
-  if (path === '/api/songs' || path === '/api/library-state') { event.respondWith(swrJson(req)); return; }
+  if (req.mode === 'navigate' || isHtml(path)) { event.respondWith(networkFirst(ASSET, req)); return; }
+  // 本机教师端用接口取列表：网络优先，断网时回退缓存，避免曲目列表空白。
+  if (path === '/api/songs' || path === '/api/library-state') { event.respondWith(networkFirstJson(req)); return; }
   if (isAudio(path)) { event.respondWith(audioResponse(req, false)); return; }
   if (isBinary(path)) { event.respondWith(cacheFirst(ASSET, req)); return; }
-  if (isJson(path)) { event.respondWith(swrJson(req)); return; }
-  if (isCode(path)) { event.respondWith(DEV ? networkFirst(ASSET, req) : staleWhileRevalidate(ASSET, req)); return; }
+  if (isJson(path)) { event.respondWith(networkFirstJson(req)); return; }
+  if (isCode(path)) { event.respondWith(networkFirst(ASSET, req)); return; }
 });
