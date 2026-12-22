@@ -649,7 +649,7 @@
 
   function enterZoomMode() {
     inZoomMode = true;
-    showToast('🔍 缩放模式：按上键放大，按下键缩小，按 □ 确认退出', 0);
+    showToast('🔍 缩放模式：^ 放大 / v 缩小 / □ 退出', 0);
     resetZoomModeTimeout();
   }
 
@@ -827,6 +827,7 @@
         tabTimer = null;
         hyperlinkTapCount = 0;
         exitSongSelect(false);
+        enterZoomMode();
         return;
       }
       if (isPlayPauseKey) {
@@ -835,6 +836,7 @@
           tabTimer = null;
           hyperlinkTapCount = 0;
           exitSongSelect(false);
+          enterZoomMode();
         } else {
           tabTimer = setTimeout(() => {
             tabTimer = null;
@@ -847,45 +849,23 @@
       return;
     }
 
-    // 3. Normal Classroom Mode (with 3-tap hyperlink -> Zoom Mode in Big Screen / Fullscreen)
+    // 3. Normal Classroom Mode (unified 420ms buffer for 1-tap play/pause, 2-tap song select, 3-tap zoom)
     if (isPlayPauseKey || isSongSelectKey) {
-      if (isInBigScreen()) {
-        hyperlinkTapCount += isSongSelectKey ? 2 : 1;
-        clearTimeout(tabTimer);
-        if (hyperlinkTapCount >= 3) {
-          tabTimer = null;
-          hyperlinkTapCount = 0;
-          enterZoomMode();
-          return;
-        }
-        tabTimer = setTimeout(() => {
-          const count = hyperlinkTapCount;
-          tabTimer = null;
-          hyperlinkTapCount = 0;
-          if (count >= 2) enterSongSelect();
-          else if (count === 1) doPlayPause();
-        }, 380);
-        return;
-      }
-
-      // Non-fullscreen: original instant Enter / 350ms double-Tab
-      if (isSongSelectKey) {
-        clearTimeout(tabTimer);
+      hyperlinkTapCount += isSongSelectKey ? 2 : 1;
+      clearTimeout(tabTimer);
+      if (hyperlinkTapCount >= 3) {
         tabTimer = null;
         hyperlinkTapCount = 0;
-        enterSongSelect();
+        enterZoomMode();
         return;
       }
-      if (tabTimer) {
-        clearTimeout(tabTimer);
+      tabTimer = setTimeout(() => {
+        const count = hyperlinkTapCount;
         tabTimer = null;
-        enterSongSelect();
-      } else {
-        tabTimer = setTimeout(() => {
-          tabTimer = null;
-          doPlayPause();
-        }, 350);
-      }
+        hyperlinkTapCount = 0;
+        if (count >= 2) enterSongSelect();
+        else if (count === 1) doPlayPause();
+      }, 420);
       return;
     }
 
