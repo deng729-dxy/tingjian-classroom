@@ -18,34 +18,126 @@ let selectedSong=null,lyricRows=[],librarySongs=[],activeLyric=-1,scoreMode=fals
 const importButton=document.createElement('button');importButton.className='import-button';importButton.textContent='＋ 导入新歌（简谱 + 视频）';importButton.hidden=true;document.querySelector('aside .song').after(importButton);
 const songList=document.createElement('div');songList.className='library-list';importButton.after(songList);
 const dialog=document.createElement('dialog');dialog.className='import-dialog';dialog.innerHTML=`<form method="dialog"><button class="close-dialog" aria-label="关闭">×</button></form><h2>导入一首新歌</h2><p>拖入 MV，自动分离伴奏与真人导唱、识别歌词时间，并将你上传的谱面图片合成独立 PDF。</p><p class="hint">请同时选择谱面图片。图片合成独立原谱 PDF，歌词匹配用于生成跟随指示条，结果需核对。</p><label class="drop-zone" tabindex="0">将视频拖到这里，或点击选择<input id="mvUpload" type="file" accept="video/*,.mp4,.mkv,.mov,.webm" hidden></label><label>曲目名称<input id="newSongTitle" maxlength="100" placeholder="自动使用文件名"></label><p id="importProgress" role="status">视频保留在本机。首次使用会下载识别模型，处理可能需要数分钟。</p><button id="beginImport" type="button" disabled>开始生成</button>`;document.body.append(dialog);
-let picked=null,pickedPhotos=[],importId='';let transferring=false;const importMeter=document.createElement('progress');importMeter.max=100;importMeter.value=0;importMeter.setAttribute('aria-label','导入进度');importMeter.style.width='100%';$('importProgress').before(importMeter);function importPercent(value,text){importMeter.value=value;$('importProgress').textContent=text+' · '+Math.round(value)+'%';}
+let picked=null,pickedPhotos=[],pickedOriginalPdf=null,importId='',soloDocConverting=false;let transferring=false;const importMeter=document.createElement('progress');importMeter.max=100;importMeter.value=0;importMeter.setAttribute('aria-label','导入进度');importMeter.style.width='100%';$('importProgress').before(importMeter);function importPercent(value,text){importMeter.value=value;$('importProgress').textContent=text+' · '+Math.round(value)+'%';}
 function uploadWithProgress(url,file,onProgress){return new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('POST',url);xhr.setRequestHeader('Content-Type','application/octet-stream');xhr.upload.onprogress=e=>{if(e.lengthComputable){if(onProgress)onProgress(e.loaded/e.total*100);else importPercent(e.loaded/e.total*100,'上传文件')}};xhr.onerror=()=>reject(Error('上传连接中断，请重试'));xhr.onload=()=>{let data;try{data=JSON.parse(xhr.responseText)}catch{return reject(Error('上传响应异常'))}if(xhr.status<200||xhr.status>=300)return reject(Error(data.error||'上传失败'));resolve(data)};xhr.send(file)})}
 
-const photoLabel=document.createElement('div');photoLabel.className='photo-label';photoLabel.textContent='谱面图片（按页面顺序选择，最多20张）';
+window.TJ_SCORE_ACCEPT='image/jpeg,image/png,image/webp,application/pdf,.pdf,.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword';
+window.tjIsScoreImage=f=>!!f&&(/^image\/(jpeg|png|webp)$/i.test(f.type)||/\.(jpe?g|png|webp)$/i.test(f.name||''));
+window.tjIsScorePdf=f=>!!f&&(f.type==='application/pdf'||/\.pdf$/i.test(f.name||''));
+window.tjIsScoreWord=f=>!!f&&/\.(docx|doc)$/i.test(f.name||'');
+window.tjConvertScoreDoc=async function(file,{maxPages=30,onStatus}={}){
+ const isWord=window.tjIsScoreWord(file);
+ if(!file||!file.size)throw Error('所选文档为空');
+ if(file.size>60*1024*1024)throw Error('文档大小不能超过 60 MB');
+ if(typeof onStatus==='function')onStatus(isWord?'正在转换 Word 简谱，请稍候…':'正在解析 PDF 简谱页面，请稍候…');
+ const res=await fetch(`/api/admin/convert-score-doc?name=${encodeURIComponent(file.name||(isWord?'score.docx':'score.pdf'))}&maxPages=${maxPages}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file});
+ const data=await res.json().catch(()=>({}));
+ if(!res.ok||!data.ok)throw Error(data.error||(isWord?'Word 简谱转换失败':'PDF 简谱解析失败'));
+ try{
+  const pages=[];
+  for(let i=0;i<data.pages.length;i++){
+   const p=data.pages[i];
+   if(typeof onStatus==='function')onStatus(isWord?`正在加载转换后的简谱第 ${i+1} / ${data.pages.length} 页…`:`正在加载 PDF 第 ${i+1} / ${data.pages.length} 页…`);
+   const r=await fetch(p.url,{cache:'no-store'});
+   if(!r.ok)throw Error(`读取第 ${i+1} 页简谱失败`);
+   const blob=await r.blob();
+   pages.push(new File([blob],p.name||`page-${i+1}.jpg`,{type:'image/jpeg'}));
+  }
+  let pdfFile=null;
+  if(data.hasPdf&&data.pdfUrl){
+   const pr=await fetch(data.pdfUrl,{cache:'no-store'});
+   if(pr.ok){const pblob=await pr.blob();pdfFile=new File([pblob],data.pdfName||'score.pdf',{type:'application/pdf'});}
+  }
+  return {pages,pdfFile,sourceType:data.sourceType,engine:data.engine};
+ }finally{
+  if(data.token)fetch(`/api/admin/convert-score-doc?token=${encodeURIComponent(data.token)}`,{method:'DELETE'}).catch(()=>{});
+ }
+};
+
+const photoLabel=document.createElement('div');photoLabel.className='photo-label';photoLabel.textContent='简谱文件（支持图片 JPG/PNG/WebP、PDF 或 Word，最多20页）';
+const soloPagesMgr=document.createElement('div');soloPagesMgr.className='ch-pages-manager';soloPagesMgr.hidden=true;
 const photoDrop=document.createElement('label');photoDrop.className='drop-zone photo-drop-zone';photoDrop.tabIndex=0;
-const photoDropText=document.createTextNode('将谱面图片拖到这里，或点击选择（支持多选 JPG / PNG / WebP）');
-const photoInput=document.createElement('input');photoInput.type='file';photoInput.accept='image/jpeg,image/png,image/webp';photoInput.multiple=true;photoInput.id='scorePhotos';photoInput.hidden=true;
+const photoDropText=document.createTextNode('将简谱图片、PDF 或 Word（.docx/.doc）拖到这里，或点击选择（支持末尾追加）');
+const photoInput=document.createElement('input');photoInput.type='file';photoInput.accept=window.TJ_SCORE_ACCEPT;photoInput.multiple=true;photoInput.id='scorePhotos';photoInput.hidden=true;
 photoDrop.append(photoDropText,photoInput);
-$('newSongTitle').parentElement.after(photoLabel,photoDrop);
+$('newSongTitle').parentElement.after(photoLabel,soloPagesMgr,photoDrop);
+function renderSoloImportPages(){
+ soloPagesMgr.replaceChildren();
+ if(!pickedPhotos.length){
+  soloPagesMgr.hidden=true;
+  photoDropText.textContent='将简谱图片、PDF 或 Word（.docx/.doc）拖到这里，或点击选择（支持末尾追加）';
+  photoDrop.classList.remove('has-files');
+  return;
+ }
+ soloPagesMgr.hidden=false;
+ photoDrop.classList.add('has-files');
+ photoDropText.textContent=`已选 ${pickedPhotos.length} 页简谱${pickedOriginalPdf?'（已关联原谱 PDF）':''} · 继续拖入可追加到末尾`;
+ const grid=document.createElement('div');grid.className='ch-pages-grid';
+ pickedPhotos.forEach((item,idx)=>{
+  const card=document.createElement('div');card.className='ch-page-thumb-card';
+  const prev=document.createElement('div');prev.className='ch-page-thumb-preview';
+  const img=document.createElement('img');img.src=item.previewUrl;img.alt=`第 ${idx+1} 页`;prev.append(img);
+  const meta=document.createElement('div');meta.className='ch-page-thumb-meta';meta.textContent=`第 ${idx+1} 页 · ${item.file.name}`;meta.title=item.file.name;
+  const actions=document.createElement('div');actions.className='ch-page-thumb-actions';
+  for(const [label,title,offset] of [['↑','上移一页',-1],['↓','下移一页',1],['×','删除此页',0]]){
+   const btn=document.createElement('button');btn.type='button';btn.className='btn-secondary ch-pg-btn'+(offset===0?' is-danger':'');
+   btn.textContent=label;btn.title=title;btn.disabled=soloDocConverting||(offset===-1&&idx===0)||(offset===1&&idx===pickedPhotos.length-1);
+   btn.onclick=()=>{
+    pickedOriginalPdf=null;
+    if(offset===0){const [removed]=pickedPhotos.splice(idx,1);if(removed?.previewUrl)try{URL.revokeObjectURL(removed.previewUrl)}catch{}}
+    else [pickedPhotos[idx],pickedPhotos[idx+offset]]=[pickedPhotos[idx+offset],pickedPhotos[idx]];
+    renderSoloImportPages();
+   };
+   actions.append(btn);
+  }
+  card.append(prev,meta,actions);grid.append(card);
+ });
+ soloPagesMgr.append(grid);
+}
 importButton.onclick=()=>{if(!IS_TEACHER_MODE||!ownerAccess)return;dialog.showModal();};
 const drop=document.querySelector('.drop-zone');
 function pick(file){if(!file)return;if(file.size>500*1024*1024){$('importProgress').textContent='请选择 500 MB 以内的视频';return}picked=file;$('newSongTitle').value=file.name.replace(/\.[^.]+$/,'');drop.firstChild.textContent=file.name;drop.classList.add('has-files');$('beginImport').disabled=false}
-function pickPhotos(fileList){
+async function pickPhotos(fileList){
+ if(soloDocConverting)return;
  const files=Array.from(fileList||[]);
  if(!files.length)return;
- const valid=files.filter(f=>/^image\/(jpeg|png|webp)$/i.test(f.type)||/\.(jpe?g|png|webp)$/i.test(f.name));
- if(valid.length!==files.length){$('importProgress').textContent='仅支持 JPG、PNG、WebP 格式的谱面图片';if(!valid.length)return}
- if(valid.length>20){$('importProgress').textContent='请先选择1至20张原谱图片，按页面顺序排列';return}
- if(valid.some(f=>f.size>20*1024*1024)){$('importProgress').textContent='每张图片需要小于20 MB';return}
- pickedPhotos=valid;
- photoDropText.textContent=valid.length===1?`已选 1 张：${valid[0].name}`:`已选 ${valid.length} 张谱面图片（${valid[0].name} 等）`;
- photoDrop.classList.add('has-files');
+ const imgs=files.filter(window.tjIsScoreImage);
+ const docs=files.filter(f=>window.tjIsScorePdf(f)||window.tjIsScoreWord(f));
+ if(!imgs.length&&!docs.length){$('importProgress').textContent='仅支持 JPG、PNG、WebP 图片、PDF 或 Word（.docx / .doc）简谱文件';return}
+ if(imgs.some(f=>f.size>20*1024*1024)){$('importProgress').textContent='每张图片需要小于 20 MB';return}
+ const wasEmpty=pickedPhotos.length===0;
+ if(imgs.length){
+  if(pickedPhotos.length+imgs.length>20){$('importProgress').textContent='简谱最多支持 20 页';return}
+  pickedOriginalPdf=null;
+  imgs.forEach(f=>pickedPhotos.push({file:f,previewUrl:URL.createObjectURL(f)}));
+  renderSoloImportPages();
+ }
+ if(docs.length){
+  soloDocConverting=true;$('beginImport').disabled=true;
+  try{
+   for(const doc of docs){
+    const remain=20-pickedPhotos.length;
+    if(remain<=0){$('importProgress').textContent='简谱已达 20 页上限';break}
+    const res=await window.tjConvertScoreDoc(doc,{maxPages:remain,onStatus:msg=>{$('importProgress').textContent=msg;}});
+    res.pages.forEach(f=>pickedPhotos.push({file:f,previewUrl:URL.createObjectURL(f)}));
+    if(wasEmpty&&!imgs.length&&docs.length===1&&res.pdfFile)pickedOriginalPdf=res.pdfFile;
+    else pickedOriginalPdf=null;
+    if(!$('newSongTitle').value.trim()) $('newSongTitle').value=doc.name.replace(/\.[^.]+$/,'');
+    renderSoloImportPages();
+    $('importProgress').textContent=`已解析 ${res.pages.length} 页简谱${pickedOriginalPdf?'，并已保留原谱 PDF':''}，可调序、删页或继续追加。`;
+   }
+  }catch(err){
+   $('importProgress').textContent=err.message||'文档转换失败';
+  }finally{
+   soloDocConverting=false;$('beginImport').disabled=!picked;renderSoloImportPages();
+  }
+ }
 }
 $('mvUpload').onchange=()=>{pick($('mvUpload').files[0]);$('mvUpload').value='';};
 photoInput.onchange=()=>{pickPhotos(photoInput.files);photoInput.value='';};
 drop.ondragover=e=>{e.preventDefault();drop.classList.add('dragging')};drop.ondragleave=e=>{if(!drop.contains(e.relatedTarget))drop.classList.remove('dragging')};drop.ondrop=e=>{e.preventDefault();drop.classList.remove('dragging');pick(e.dataTransfer.files[0])};drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('mvUpload').click()}};
 photoDrop.ondragover=e=>{e.preventDefault();photoDrop.classList.add('dragging')};photoDrop.ondragleave=e=>{if(!photoDrop.contains(e.relatedTarget))photoDrop.classList.remove('dragging')};photoDrop.ondrop=e=>{e.preventDefault();photoDrop.classList.remove('dragging');pickPhotos(e.dataTransfer.files)};photoDrop.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();photoInput.click()}};
-$('beginImport').onclick=async()=>{if(!IS_TEACHER_MODE||!ownerAccess||!picked)return;const photos=pickedPhotos;if(!photos.length||photos.length>20){$('importProgress').textContent='请先选择1至20张原谱图片，按页面顺序排列';return}if(photos.some(f=>f.size>20*1024*1024)){$('importProgress').textContent='每张图片需要小于20 MB';return}$('beginImport').disabled=true;importId='song-'+Date.now();try{for(let i=0;i<photos.length;i++){$('importProgress').textContent=`正在保存原谱第 ${i+1} / ${photos.length} 页`;const r=await fetch(`/api/image?id=${importId}&index=${i+1}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:photos[i]});if(!r.ok)throw Error((await r.json()).error)}$('importProgress').textContent='正在传入 MV，请勿关闭网页…';transferring=true;try{await uploadWithProgress('/api/import?id='+importId+'&title='+encodeURIComponent($('newSongTitle').value.trim()||picked.name),picked);}finally{transferring=false;}importPercent(0,'上传完成，正在分离伴奏与导唱…');$('importProgress').textContent='已接收，正在后台分轨与合成原谱，完成后点「制作跟谱」即可切分小节。';await refreshLibrary()}catch(e){$('importProgress').textContent=e.message;$('beginImport').disabled=false}};
+$('beginImport').onclick=async()=>{if(!IS_TEACHER_MODE||!ownerAccess||!picked||soloDocConverting)return;const photos=pickedPhotos.map(x=>x.file);if(!photos.length||photos.length>20){$('importProgress').textContent='请先选择1至20页简谱（支持图片、PDF 或 Word）';return}if(photos.some(f=>f.size>20*1024*1024)){$('importProgress').textContent='每页图片需要小于 20 MB';return}$('beginImport').disabled=true;importId='song-'+Date.now();try{for(let i=0;i<photos.length;i++){$('importProgress').textContent=`正在保存原谱第 ${i+1} / ${photos.length} 页`;const r=await fetch(`/api/image?id=${importId}&index=${i+1}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:photos[i]});if(!r.ok)throw Error((await r.json()).error)}if(pickedOriginalPdf){$('importProgress').textContent='正在保存原谱 PDF…';const pr=await fetch(`/api/score-pdf?id=${importId}`,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:pickedOriginalPdf});if(!pr.ok)throw Error((await pr.json()).error||'原谱 PDF 保存失败')}$('importProgress').textContent='正在传入 MV，请勿关闭网页…';transferring=true;try{await uploadWithProgress('/api/import?id='+importId+'&title='+encodeURIComponent($('newSongTitle').value.trim()||picked.name),picked);}finally{transferring=false;}importPercent(0,'上传完成，正在分离伴奏与导唱…');$('importProgress').textContent='已接收，正在后台分轨与合成原谱，完成后点「制作跟谱」即可切分小节。';pickedPhotos.forEach(x=>{if(x.previewUrl)try{URL.revokeObjectURL(x.previewUrl)}catch{}});pickedPhotos=[];pickedOriginalPdf=null;renderSoloImportPages();await refreshLibrary()}catch(e){$('importProgress').textContent=e.message;$('beginImport').disabled=false}};
 
 const managementBar=document.createElement('section');managementBar.className='library-management';managementBar.hidden=true;managementBar.setAttribute('aria-label','曲目管理');
 managementBar.innerHTML='<div class="management-modes"><button type="button" data-mode="rename">改名</button><button type="button" data-mode="delete">删除</button><button type="button" data-mode="replace">修改素材</button></div><div class="management-selection" hidden><p role="status"></p><div><button type="button" data-action="all">全选</button><button type="button" data-action="apply">下一步</button><button type="button" data-action="cancel">取消</button></div></div>';

@@ -1207,11 +1207,11 @@
       <label>副标题 / 调号拍号（选填）
         <input id="chSubtitleInput" type="text" maxlength="80" placeholder="例如：四声部 SATB · 1=F · 4/4">
       </label>
-      <div class="photo-label" data-ch-score-label>合唱简谱文件（必填 · 支持多张图片 JPG/PNG/WebP 或 PDF 拖拽上传）</div>
+      <div class="photo-label" data-ch-score-label>合唱简谱文件（必填 · 支持多张图片 JPG/PNG/WebP、PDF 或 Word 拖拽上传）</div>
       <div class="ch-pages-manager" data-ch-pages-mgr hidden></div>
       <label class="drop-zone ch-score-drop" data-ch-score-drop tabindex="0">
-        <span data-ch-score-text>将合唱简谱图片（可多选）或 PDF 拖到这里，或点击选择</span>
-        <input type="file" data-ch-score-input accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" multiple hidden>
+        <span data-ch-score-text>将合唱简谱图片（可多选）、PDF 或 Word（.docx/.doc）拖到这里，或点击选择</span>
+        <input type="file" data-ch-score-input accept="image/jpeg,image/png,image/webp,application/pdf,.pdf,.docx,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/msword" multiple hidden>
       </label>
     </div>
 
@@ -1440,8 +1440,10 @@
     choralMode: 'full_split',
     splitSource: 'auto_split',
     scorePdf: null,
+    originalPdf: null,
     scoreImages: [],
     pageItems: [], // [{ uid, kind: 'existing'|'new_image'|'new_pdf', name?, file?, previewUrl?, origIndex? }]
+    docConverting: false,
     fullMedia: null,
     accFile: null,
     vocFile: null,
@@ -1488,7 +1490,6 @@
   }
 
   function syncAiImagesFromPageItems() {
-    if (!formState.editSongId) return;
     const newImgs = formState.pageItems.filter(it => it.kind === 'new_image' && it.file).map(it => it.file);
     formState.scoreImages = newImgs;
     formState.scorePdf = (formState.pageItems.find(it => it.kind === 'new_pdf') || {}).file || null;
@@ -1501,7 +1502,7 @@
   function renderPagesManager() {
     if (!pagesMgrEl) return;
     const items = formState.pageItems || [];
-    if (!formState.editSongId || !items.length) {
+    if (!items.length) {
       pagesMgrEl.hidden = true;
       pagesMgrEl.replaceChildren();
       return;
@@ -1509,16 +1510,20 @@
     pagesMgrEl.hidden = false;
     pagesMgrEl.replaceChildren();
 
-    const origPages = Array.isArray(formState.editSong?.pages) ? formState.editSong.pages : [];
-    const pureAppend = origPages.length > 0
-      && items.length >= origPages.length
-      && origPages.every((name, idx) => items[idx]?.kind === 'existing' && items[idx]?.name === name);
-
     const tip = document.createElement('div');
-    tip.className = 'ch-pages-tip' + (pureAppend ? ' is-safe' : ' is-warn');
-    tip.textContent = pureAppend
-      ? `共 ${items.length} 项 · 原有第 1~${origPages.length} 页未变动，保存后将完整保留已画好的「制作跟谱」格子与时间轴。`
-      : `共 ${items.length} 项 · 已调整/替换/删除原有页面，保存后将按新页序自动重排对应跟谱格子。`;
+    if (formState.editSongId) {
+      const origPages = Array.isArray(formState.editSong?.pages) ? formState.editSong.pages : [];
+      const pureAppend = origPages.length > 0
+        && items.length >= origPages.length
+        && origPages.every((name, idx) => items[idx]?.kind === 'existing' && items[idx]?.name === name);
+      tip.className = 'ch-pages-tip' + (pureAppend ? ' is-safe' : ' is-warn');
+      tip.textContent = pureAppend
+        ? `共 ${items.length} 页 · 原有第 1~${origPages.length} 页未变动，保存后将完整保留已画好的「制作跟谱」格子与时间轴。`
+        : `共 ${items.length} 页 · 已调整/替换/删除原有页面，保存后将按新页序自动重排对应跟谱格子。`;
+    } else {
+      tip.className = 'ch-pages-tip is-safe';
+      tip.textContent = `共 ${items.length} 页${formState.originalPdf ? ' · 已关联原谱 PDF' : ''} · 支持调序、单页替换、删页或在末尾继续追加新页。`;
+    }
     pagesMgrEl.append(tip);
 
     const grid = document.createElement('div');
@@ -1555,8 +1560,9 @@
       upBtn.className = 'btn-secondary ch-pg-btn';
       upBtn.textContent = '↑';
       upBtn.title = '上移一页';
-      upBtn.disabled = idx === 0 || formState.busy;
+      upBtn.disabled = idx === 0 || formState.busy || formState.docConverting;
       upBtn.onclick = () => {
+        formState.originalPdf = null;
         [items[idx - 1], items[idx]] = [items[idx], items[idx - 1]];
         syncAiImagesFromPageItems();
         renderPagesManager();
@@ -1567,8 +1573,9 @@
       downBtn.className = 'btn-secondary ch-pg-btn';
       downBtn.textContent = '↓';
       downBtn.title = '下移一页';
-      downBtn.disabled = idx === items.length - 1 || formState.busy;
+      downBtn.disabled = idx === items.length - 1 || formState.busy || formState.docConverting;
       downBtn.onclick = () => {
+        formState.originalPdf = null;
         [items[idx + 1], items[idx]] = [items[idx], items[idx + 1]];
         syncAiImagesFromPageItems();
         renderPagesManager();
@@ -1579,7 +1586,7 @@
       repBtn.className = 'btn-secondary ch-pg-btn';
       repBtn.textContent = '换';
       repBtn.title = '替换此页图片';
-      repBtn.disabled = formState.busy;
+      repBtn.disabled = formState.busy || formState.docConverting;
       repBtn.onclick = () => {
         const picker = document.createElement('input');
         picker.type = 'file';
@@ -1587,6 +1594,7 @@
         picker.onchange = () => {
           const f = picker.files?.[0];
           if (!f) return;
+          formState.originalPdf = null;
           if (item.kind === 'new_image' && item.previewUrl?.startsWith('blob:')) {
             try { URL.revokeObjectURL(item.previewUrl); } catch {}
           }
@@ -1607,9 +1615,10 @@
       delBtn.className = 'btn-secondary ch-pg-btn is-danger';
       delBtn.textContent = '×';
       delBtn.title = '删除此页';
-      delBtn.disabled = items.length <= 1 || formState.busy;
+      delBtn.disabled = items.length <= 1 || formState.busy || formState.docConverting;
       delBtn.onclick = () => {
         if (items.length <= 1) return;
+        formState.originalPdf = null;
         const removed = items.splice(idx, 1)[0];
         if (removed?.kind === 'new_image' && removed.previewUrl?.startsWith('blob:')) {
           try { URL.revokeObjectURL(removed.previewUrl); } catch {}
@@ -1884,28 +1893,30 @@
     importStatusEl.textContent = msg;
   }
 
-  function handleScoreFiles(fileList) {
+  async function handleScoreFiles(fileList) {
+    if (formState.docConverting || formState.busy) return;
     const files = Array.from(fileList || []);
     if (!files.length) return;
-    const pdfs = files.filter(f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
-    const imgs = files.filter(f => /^image\/(jpeg|png|webp)$/i.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name));
-    if (!pdfs.length && !imgs.length) {
-      setImportStatus('仅支持 JPG、PNG、WebP 图片或 PDF 格式的合唱简谱');
+    const isImg = window.tjIsScoreImage || (f => /^image\/(jpeg|png|webp)$/i.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name || ''));
+    const isPdf = window.tjIsScorePdf || (f => f.type === 'application/pdf' || /\.pdf$/i.test(f.name || ''));
+    const isWord = window.tjIsScoreWord || (f => /\.(docx|doc)$/i.test(f.name || ''));
+    const imgs = files.filter(isImg);
+    const docs = files.filter(f => isPdf(f) || isWord(f));
+    if (!imgs.length && !docs.length) {
+      setImportStatus('仅支持 JPG、PNG、WebP 图片、PDF 或 Word（.docx / .doc）格式的合唱简谱');
       return;
     }
-    if (pdfs.length > 1) {
-      setImportStatus('一次请上传 1 个 PDF 文件（或多张简谱图片）');
+    if (imgs.some(f => f.size > 20 * 1024 * 1024)) {
+      setImportStatus('单张简谱图片不能超过 20 MB');
       return;
     }
-    if (formState.editSongId) {
-      if (pdfs.length && formState.pageItems.some(it => it.kind === 'new_pdf')) {
-        setImportStatus('单次保存最多追加 1 个 PDF 文件，请先保存或移除已追加的 PDF');
-        return;
-      }
-      if (formState.pageItems.length + imgs.length + pdfs.length > 30) {
+    const wasEmpty = formState.pageItems.length === 0;
+    if (imgs.length) {
+      if (formState.pageItems.length + imgs.length > 30) {
         setImportStatus('简谱总页数不能超过 30 页');
         return;
       }
+      formState.originalPdf = null;
       imgs.forEach(f => {
         formState.pageItems.push({
           uid: 'pg-' + (pageItemUid++),
@@ -1914,35 +1925,65 @@
           previewUrl: URL.createObjectURL(f),
         });
       });
-      if (pdfs[0]) {
-        formState.pageItems.push({
-          uid: 'pg-' + (pageItemUid++),
-          kind: 'new_pdf',
-          file: pdfs[0],
-        });
-      }
       syncAiImagesFromPageItems();
       renderPagesManager();
       scoreDrop.classList.add('has-files');
-      setImportStatus(`已在末尾追加 ${imgs.length + pdfs.length} 项新简谱，点击「保存素材修改」生效。`);
-      return;
+      scoreText.textContent = formState.editSongId
+        ? `当前共 ${formState.pageItems.length} 页 · 继续拖入图片、PDF 或 Word 可追加到末尾`
+        : `已选 ${formState.pageItems.length} 页简谱 · 继续拖入可追加到末尾`;
+      if (!formState.editSongId && !titleInput.value.trim() && imgs[0]) {
+        titleInput.value = imgs[0].name.replace(/\.[^.]+$/, '');
+      }
+      if (formState.editSongId) {
+        setImportStatus(`已在末尾追加 ${imgs.length} 页新简谱，点击「保存素材修改」生效。`);
+      }
     }
-    if (imgs.length > 30) {
-      setImportStatus('简谱图片最多支持 30 页');
-      return;
-    }
-    formState.scorePdf = pdfs[0] || null;
-    formState.scoreImages = imgs;
-    formState.aiPageResults = imgs.map(() => ({ status: 'idle' }));
-    renderAiPagesBar();
-    const summary = [];
-    if (formState.scorePdf) summary.push(`PDF：${formState.scorePdf.name}`);
-    if (formState.scoreImages.length) summary.push(`${formState.scoreImages.length} 张图片（${formState.scoreImages[0].name}${formState.scoreImages.length > 1 ? ' 等' : ''}）`);
-    scoreText.textContent = '已选简谱：' + summary.join(' + ');
-    scoreDrop.classList.add('has-files');
-    if (!titleInput.value.trim()) {
-      const first = formState.scorePdf || formState.scoreImages[0];
-      if (first) titleInput.value = first.name.replace(/\.[^.]+$/, '');
+    if (docs.length) {
+      formState.docConverting = true;
+      submitBtn.disabled = true;
+      renderPagesManager();
+      try {
+        for (const doc of docs) {
+          const remain = 30 - formState.pageItems.length;
+          if (remain <= 0) {
+            setImportStatus('合唱简谱已达 30 页上限');
+            break;
+          }
+          const res = await window.tjConvertScoreDoc(doc, {
+            maxPages: remain,
+            onStatus: msg => setImportStatus(msg),
+          });
+          res.pages.forEach(f => {
+            formState.pageItems.push({
+              uid: 'pg-' + (pageItemUid++),
+              kind: 'new_image',
+              file: f,
+              previewUrl: URL.createObjectURL(f),
+            });
+          });
+          if (wasEmpty && !imgs.length && docs.length === 1 && res.pdfFile) {
+            formState.originalPdf = res.pdfFile;
+          } else {
+            formState.originalPdf = null;
+          }
+          if (!formState.editSongId && !titleInput.value.trim()) {
+            titleInput.value = doc.name.replace(/\.[^.]+$/, '');
+          }
+          syncAiImagesFromPageItems();
+          renderPagesManager();
+          scoreDrop.classList.add('has-files');
+          scoreText.textContent = formState.editSongId
+            ? `当前共 ${formState.pageItems.length} 页 · 继续拖入图片、PDF 或 Word 可追加到末尾`
+            : `已选 ${formState.pageItems.length} 页简谱${formState.originalPdf ? '（已关联原谱 PDF）' : ''} · 继续拖入可追加到末尾`;
+          setImportStatus(`已自动拆页生成 ${res.pages.length} 页高清简谱${formState.originalPdf ? '，并已保留原谱 PDF' : ''}。`);
+        }
+      } catch (err) {
+        setImportStatus(err?.message || '文档转换失败');
+      } finally {
+        formState.docConverting = false;
+        submitBtn.disabled = false;
+        renderPagesManager();
+      }
     }
   }
 
@@ -2262,8 +2303,10 @@
     formState.choralMode = 'full_split';
     formState.splitSource = 'auto_split';
     formState.scorePdf = null;
+    formState.originalPdf = null;
     formState.scoreImages = [];
     formState.pageItems = [];
+    formState.docConverting = false;
     formState.fullMedia = null;
     formState.accFile = null;
     formState.vocFile = null;
@@ -2274,14 +2317,14 @@
     formState.aiPageResults = [];
     formState.busy = false;
     if (dialogTitleEl) dialogTitleEl.textContent = '导入合唱曲目';
-    if (scoreLabelEl) scoreLabelEl.textContent = '合唱简谱文件（必填 · 支持多张图片 JPG/PNG/WebP 或 PDF 拖拽上传）';
+    if (scoreLabelEl) scoreLabelEl.textContent = '合唱简谱文件（必填 · 支持多张图片 JPG/PNG/WebP、PDF 或 Word 拖拽上传）';
     submitBtn.textContent = '开始导入合唱曲目';
-    setAiStatus('上传多页简谱图片后可一键逐页识谱；也可不配 API Key，在声部中直接粘贴简谱合成钢琴音。');
+    setAiStatus('上传多页简谱图片、PDF 或 Word 后可一键逐页识谱；也可不配 API Key，在声部中直接粘贴简谱合成钢琴音。');
     renderAiPagesBar();
     renderPagesManager();
     titleInput.value = '';
     subtitleInput.value = '';
-    scoreText.textContent = '将合唱简谱图片（可多选）或 PDF 拖到这里，或点击选择';
+    scoreText.textContent = '将合唱简谱图片（可多选）、PDF 或 Word（.docx/.doc）拖到这里，或点击选择';
     scoreDrop.classList.remove('has-files');
     fullText.textContent = '将成品合唱音频或 MV 拖到这里，或点击选择（自动分离伴奏与人声导唱）';
     fullDrop.classList.remove('has-files');
@@ -2319,7 +2362,7 @@
     if (dialogTitleEl) dialogTitleEl.textContent = `修改合唱素材 · ${meta.title || meta.id}`;
     if (scoreLabelEl) scoreLabelEl.textContent = '合唱简谱管理（可调整页序、单页替换/删除，或在末尾追加新页）';
     submitBtn.textContent = '保存素材修改';
-    scoreText.textContent = '继续追加新简谱图片（可多选）或 PDF 到末尾（不覆盖已有页）';
+    scoreText.textContent = '继续追加新简谱图片（可多选）、PDF 或 Word（.docx/.doc）到末尾（不覆盖已有页）';
 
     formState.pageItems = (meta.pages || []).map((name, idx) => ({
       uid: 'pg-' + (pageItemUid++),
@@ -2399,7 +2442,7 @@
     window.ChoralPianoSynth?.stopPreview();
     previewingPartId = '';
   });
-  importDialog.addEventListener('cancel', e => { if (formState.busy) e.preventDefault(); });
+  importDialog.addEventListener('cancel', e => { if (formState.busy || formState.docConverting) e.preventDefault(); });
 
   bindDropZone(scoreDrop, scoreInput, handleScoreFiles);
   bindDropZone(fullDrop, fullInput, files => {
@@ -2488,7 +2531,7 @@
   }
 
   submitBtn.onclick = async () => {
-    if (!isTeacher() || formState.busy) return;
+    if (!isTeacher() || formState.busy || formState.docConverting) return;
     const isEdit = !!formState.editSongId;
     const title = titleInput.value.trim();
     const subtitle = subtitleInput.value.trim();
@@ -2497,7 +2540,7 @@
     if (isEdit) {
       if (!formState.pageItems.length) { setImportStatus('请至少保留 1 页合唱简谱'); return; }
     } else if (!formState.scorePdf && !formState.scoreImages.length) {
-      setImportStatus('请上传合唱简谱图片或 PDF'); return;
+      setImportStatus('请上传合唱简谱图片、PDF 或 Word'); return;
     }
 
     if (formState.choralMode === 'full_split') {
@@ -2622,13 +2665,18 @@
         if (!createRes.ok) throw new Error(createData.error || '创建任务失败');
         id = createData.id;
         newPdfToUpload = formState.scorePdf;
-        newImagesToUpload = formState.scoreImages.map((file, i) => ({ index: i + 1, file }));
+        const orderedNewImgs = formState.pageItems.filter(it => it.kind === 'new_image' && it.file).map(it => it.file);
+        newImagesToUpload = (orderedNewImgs.length ? orderedNewImgs : formState.scoreImages).map((file, i) => ({ index: i + 1, file }));
       }
 
-      // 上传合唱简谱（PDF 或多张图片）
+      // 上传合唱简谱（PDF 或多张图片，若保留原谱 PDF 则一并上传供「原谱 PDF ↗」使用）
       if (newPdfToUpload) {
         setImportStatus('正在上传合唱简谱 PDF…', 6);
         await uploadRawFile(`/api/admin/chorus/file?id=${encodeURIComponent(id)}&role=score_pdf&ext=pdf`, newPdfToUpload);
+      }
+      if (formState.originalPdf) {
+        setImportStatus('正在保存原谱 PDF…', 7);
+        await uploadRawFile(`/api/admin/chorus/file?id=${encodeURIComponent(id)}&role=original_pdf&ext=pdf`, formState.originalPdf);
       }
       for (let i = 0; i < newImagesToUpload.length; i++) {
         const { index, file } = newImagesToUpload[i];
