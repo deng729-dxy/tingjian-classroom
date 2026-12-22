@@ -7,6 +7,22 @@ function observeMaterialUpdates(){
  const latest=librarySongs.find(s=>s.id===selectedSong?.id);if(latest?.mediaRevision&&latest.mediaRevision!==selectedSong.mediaRevision){loadSong(latest);status('替换完成，已载入新版素材。');}
 }
 async function materialsRequest(path,data){const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const result=await response.json();if(!response.ok)throw Error(result.error||'素材更新失败');return result;}
+async function releaseMediaHandles(songId){
+ let hadSrc=false;
+ try{if(typeof pause==='function')pause();}catch{}
+ try{if(typeof selectedSong!=='undefined'&&selectedSong?.id===songId&&typeof resetTracks==='function')resetTracks();}catch{}
+ const mediaEls=new Set(document.querySelectorAll('audio, video'));
+ if(typeof audios!=='undefined'&&Array.isArray(audios))audios.forEach(a=>mediaEls.add(a));
+ for(const el of mediaEls){
+  if(!el)continue;
+  try{el.pause();}catch{}
+  if(el.hasAttribute('src')||el.getAttribute('src')){
+   hadSrc=true;
+   try{el.removeAttribute('src');el.load();}catch{}
+  }
+ }
+ if(hadSrc)await new Promise(resolve=>setTimeout(resolve,80));
+}
 function revokeMaterialsPreviews(){if(!materialsDraft?.items)return;for(const it of materialsDraft.items){if(it?.previewUrl)try{URL.revokeObjectURL(it.previewUrl)}catch{}}}
 function openMaterials(song){
  if(!ownerAccess||song.id==='builtin')return;
@@ -111,6 +127,7 @@ function openMaterials(song){
   if(replaceScore&&(!files.length||files.length>20||files.some(file=>file.size>20*1024*1024||!file.size))){materialsProgress(0,'请选择1至20页完整简谱，每页不超过20 MB');return}
   if(replaceAudio&&(!media||!media.size||media.size>500*1024*1024)){materialsProgress(0,'请选择500 MB以内的新版音频或MV');return}
   draft.uploading=true;close.disabled=true;form.querySelectorAll('input,button').forEach(input=>input.disabled=true);
+  await releaseMediaHandles(song.id);
   try{
    const session=await materialsRequest('/api/admin/materials',{id:song.id,replaceScore,replaceAudio,imageCount:files.length});draft.token=session.token;
    const uploads=[...files.map((file,index)=>({file,kind:'score',index:index+1})),...(replaceScore&&draft.originalPdf?[{file:draft.originalPdf,kind:'score_pdf',index:0}]:[]),...(replaceAudio?[{file:media,kind:'audio',index:0}]:[])],total=uploads.reduce((sum,item)=>sum+item.file.size,0);let sent=0;
