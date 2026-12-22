@@ -1731,7 +1731,7 @@
       syncWatermarkUI();
       progWrap.hidden = true;
       progFill.style.width = '0%';
-      const curMode = typeof window.tjGetGridCursorMode === 'function' ? window.tjGetGridCursorMode() : 'sweep';
+      const curMode = typeof window.tjGetGridCursorMode === 'function' ? window.tjGetGridCursorMode() : 'highlight';
       const cmRadio = eq(`input[name="evCursorMode"][value="${curMode === 'highlight' ? 'highlight' : 'sweep'}"]`);
       if (cmRadio) cmRadio.checked = true;
       const breathCount = currentAnnotations.filter(a => a.kind === 'breath').length;

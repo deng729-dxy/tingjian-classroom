@@ -918,7 +918,7 @@
     if (st.active && st.song && st.song.id === songId) {
       st.grid = typeof GridSweepEngine !== 'undefined' ? GridSweepEngine.normalize(payload) : null;
       if (st.grid && typeof window.tjSetGridCursorMode === 'function') {
-        window.tjSetGridCursorMode(st.grid.cursorMode || 'highlight');
+        window.tjSetGridCursorMode('highlight');
       }
       renderChorusPages(st.song, st.grid);
       renderChorusFollow(currentTime());
@@ -1040,7 +1040,7 @@
 
     st.grid = rawGrid && typeof GridSweepEngine !== 'undefined' ? GridSweepEngine.normalize(rawGrid) : null;
     if (st.grid && typeof window.tjSetGridCursorMode === 'function') {
-      window.tjSetGridCursorMode(st.grid.cursorMode || 'highlight');
+      window.tjSetGridCursorMode('highlight');
     }
     const estDur = estimateGridDuration(st.grid);
     if (estDur > 0) {

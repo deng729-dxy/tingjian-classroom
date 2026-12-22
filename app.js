@@ -10,7 +10,7 @@ const bufferProgress=new AudioBufferProgress(audios,$("audioBuffer"));
 const seekController=new DualTrackSeek(audios);let dragging=false,dragResume=false,previewTime=null,seekResume=false;
 let pitchCandidates=[],seekEpoch=0;
 let lastFollowLine='';
-let activeBeats=[],activeManual=null,activeTimeline=null,activeGrid=null,manualEditorOpen=false,gridCursorMode='sweep';
+let activeBeats=[],activeManual=null,activeTimeline=null,activeGrid=null,manualEditorOpen=false,gridCursorMode='highlight';
 function setGridCursorMode(mode){
  gridCursorMode=mode==='highlight'?'highlight':'sweep';
  const sw=$('cursorModeSwitch');
