@@ -38,6 +38,17 @@ self.addEventListener('message', event => {
       if (event.source) event.source.postMessage({ type: 'tj-cleared' });
     })());
   }
+  if (data.type === 'tj-purge-song' && data.songId) {
+    const needle = '/' + data.songId + '/';
+    event.waitUntil((async () => {
+      const names = await caches.keys();
+      await Promise.all(names.map(async name => {
+        const cache = await caches.open(name);
+        const reqs = await cache.keys();
+        await Promise.all(reqs.filter(r => r.url.includes(needle)).map(r => cache.delete(r)));
+      }));
+    })());
+  }
   if (data.type === 'tj-stats') {
     event.waitUntil((async () => {
       const report = { audio: 0, asset: 0, bytes: 0 };
@@ -65,17 +76,19 @@ function isHtml(path) { return /\.html?$/i.test(path); }
 
 async function matchSongsCache(url) {
   try {
+    const hasT = /[?&]t=/.test(url);
     const sc = await caches.open(SONGS_CACHE);
-    return (await sc.match(url)) || (await sc.match(url, { ignoreSearch: true })) || null;
+    return (await sc.match(url)) || (!hasT ? await sc.match(url, { ignoreSearch: true }) : null) || null;
   } catch (e) { return null; }
 }
 
 async function cacheFirst(name, req) {
   const songHit = await matchSongsCache(req.url);
   if (songHit) return songHit;
+  const hasT = /[?&]t=/.test(req.url);
   const cache = await caches.open(name);
   let hit = await cache.match(req.url);
-  if (!hit) {
+  if (!hit && !hasT) {
     // Fallback match ignoring query string if exact versioned key not present.
     hit = await cache.match(req.url, { ignoreSearch: true });
   }

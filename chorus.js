@@ -128,10 +128,12 @@
   function chUrl(song, file) {
     if (!song || !file) return '';
     if (/^(https?:|blob:|data:|\/)/i.test(file)) return file;
-    const rev = song.mediaRevision || '';
     const base = song.base || `chorus/${song.id}/`;
     const u = base + file;
-    return rev ? u + (u.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(rev) : u;
+    const params = [];
+    if (song.mediaRevision) params.push('v=' + encodeURIComponent(song.mediaRevision));
+    if (song.materialUpdatedAt) params.push('t=' + encodeURIComponent(song.materialUpdatedAt));
+    return params.length ? u + (u.includes('?') ? '&' : '?') + params.join('&') : u;
   }
 
   function getChoralMode(song) {
@@ -2738,6 +2740,9 @@
       if (!startRes.ok) throw new Error(startData.error || '启动处理失败');
 
       const done = await pollChorusJob(id);
+      if (done.song && typeof window.tjInvalidateSongCaches === 'function') {
+        await window.tjInvalidateSongCaches(done.song).catch(() => {});
+      }
       await initChorusCatalog();
       importDialog.close();
       if (done.song) {

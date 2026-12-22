@@ -92,7 +92,12 @@
   }
 
   function withRev(url, song) {
-    return song.mediaRevision ? url + (url.indexOf('?') >= 0 ? '&' : '?') + 'v=' + encodeURIComponent(song.mediaRevision) : url;
+    if (!song) return url;
+    const params = [];
+    if (song.mediaRevision) params.push('v=' + encodeURIComponent(song.mediaRevision));
+    if (song.materialUpdatedAt) params.push('t=' + encodeURIComponent(song.materialUpdatedAt));
+    if (!params.length) return url;
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + params.join('&');
   }
 
   function audioUrl(song, file) {
@@ -233,6 +238,34 @@
   // ---------- 毫秒级优先读取缓存接口（未命中无缝回退网络） ----------
   window.tjIsSongCached = isSongCached;
   window.tjRefreshOfflineButton = refreshButton;
+
+  window.tjInvalidateSongCaches = async function (song) {
+    const songId = typeof song === 'string' ? song : song?.id;
+    if (!songId) return;
+    try {
+      const index = readIndex();
+      if (index[songId]) {
+        delete index[songId];
+        writeIndex(index);
+      }
+      refreshButton(typeof song === 'object' ? song : null);
+    } catch {}
+    if (!HAS_CACHE_API) return;
+    const needle = '/' + songId + '/';
+    try {
+      const names = await caches.keys();
+      await Promise.all(names.map(async name => {
+        const cache = await caches.open(name);
+        const reqs = await cache.keys();
+        await Promise.all(reqs.filter(r => r.url.includes(needle)).map(r => cache.delete(r)));
+      }));
+    } catch {}
+    try {
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'tj-purge-song', songId });
+      }
+    } catch {}
+  };
 
   window.tjCachedFetch = async function (url, opts) {
     if (HAS_CACHE_API) {

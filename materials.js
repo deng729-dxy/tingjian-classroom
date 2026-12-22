@@ -2,9 +2,20 @@
 const materialsDialog=document.createElement('dialog');materialsDialog.className='import-dialog materials-dialog';document.body.append(materialsDialog);
 let materialsDraft=null;
 function materialsProgress(value,message){const meter=materialsDialog.querySelector('progress'),text=materialsDialog.querySelector('[role="status"]');if(meter)meter.value=value;if(text)text.textContent=message;}
+let reloadingMaterialKey='';
 function observeMaterialUpdates(){
  if(materialsDraft?.token){const song=librarySongs.find(s=>s.id===materialsDraft.song.id),revision=song?.replacement;if(revision?.token===materialsDraft.token&&!materialsDraft.uploading){materialsProgress(revision.progress,revision.message);const close=materialsDialog.querySelector('[data-close]');if(close)close.disabled=false;}}
- const latest=librarySongs.find(s=>s.id===selectedSong?.id);if(latest?.mediaRevision&&latest.mediaRevision!==selectedSong.mediaRevision){loadSong(latest);status('替换完成，已载入新版素材。');}
+ const latest=librarySongs.find(s=>s.id===selectedSong?.id);
+ const revChanged=latest&&((latest.mediaRevision&&latest.mediaRevision!==selectedSong.mediaRevision)||(latest.materialUpdatedAt&&latest.materialUpdatedAt!==selectedSong.materialUpdatedAt));
+ if(revChanged){
+  const key=`${latest.id}|${latest.mediaRevision||''}|${latest.materialUpdatedAt||''}`;
+  if(reloadingMaterialKey===key)return;
+  reloadingMaterialKey=key;
+  if(typeof window.tjClearSongMemoryCaches==='function')window.tjClearSongMemoryCaches(latest.id);
+  Promise.resolve(typeof window.tjInvalidateSongCaches==='function'?window.tjInvalidateSongCaches(latest):null)
+   .catch(()=>{})
+   .finally(()=>{loadSong(latest);status('替换完成，已载入新版素材。');});
+ }
 }
 async function materialsRequest(path,data){const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const result=await response.json();if(!response.ok)throw Error(result.error||'素材更新失败');return result;}
 async function releaseMediaHandles(songId){
