@@ -970,8 +970,9 @@ aside,.library-list{scrollbar-width:thin;scrollbar-color:rgba(232,220,190,.25) t
   border:1.5px solid #ec4899;
   border-radius:3px;
   box-shadow:none;
+  box-sizing:border-box;
   mix-blend-mode:multiply;
-  will-change:left,top,width,height;
+  will-change:auto;
 }
 .cursor-mode-seg{
   display:inline-flex;align-items:center;padding:2px;border-radius:9px;

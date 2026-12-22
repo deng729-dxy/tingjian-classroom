@@ -268,6 +268,18 @@
     } catch {}
   }
 
+  window.addEventListener('tj-score-zoom-change', () => {
+    if (st.active && st.grid) renderChorusFollow(currentTime());
+  });
+  window.addEventListener('tj-layout-change', () => {
+    if (st.active && st.grid) renderChorusFollow(currentTime());
+  });
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => {
+      if (st.active && st.grid) renderChorusFollow(currentTime());
+    }).observe(scoresEl);
+  }
+
   if (typeof document !== 'undefined') {
     document.addEventListener('WeixinJSBridgeReady', () => {
       if (st.active) unlockAudioContextSync();
@@ -710,12 +722,15 @@
     if (isHighlight) {
       sweepEl.style.left = (cur.x1 * 100) + '%';
       sweepEl.style.width = ((cur.x2 - cur.x1) * 100) + '%';
+      sweepEl.style.borderWidth = Math.max(1.5, (stage.clientWidth / 900) * 1.5).toFixed(2) + 'px';
     } else if (isLine) {
       sweepEl.style.left = (cur.x * 100) + '%';
       sweepEl.style.width = '0px';
+      sweepEl.style.borderWidth = '';
     } else {
       sweepEl.style.left = (cur.x1 * 100) + '%';
       sweepEl.style.width = (cur.width * 100) + '%';
+      sweepEl.style.borderWidth = '';
     }
     sweepEl.hidden = false;
 

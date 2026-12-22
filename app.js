@@ -80,12 +80,15 @@ function renderFollow(t){
   if(isHighlight){
    sweepEl.style.left=(cur.x1*100)+'%';
    sweepEl.style.width=((cur.x2-cur.x1)*100)+'%';
+   sweepEl.style.borderWidth=Math.max(1.5,(stage.clientWidth/900)*1.5).toFixed(2)+'px';
   }else if(isLine){
    sweepEl.style.left=(cur.x*100)+'%';
    sweepEl.style.width='0px';
+   sweepEl.style.borderWidth='';
   }else{
    sweepEl.style.left=(cur.x1*100)+'%';
    sweepEl.style.width=(cur.width*100)+'%';
+   sweepEl.style.borderWidth='';
   }
   sweepEl.hidden=false;
   if(!$('follow').checked)return;
@@ -403,6 +406,7 @@ if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,g
    scoresEl.scrollLeft+=(rAfter.left+relX*rAfter.width)-pivotClientX;
    scoresEl.scrollTop+=(rAfter.top+relY*rAfter.height)-pivotClientY;
   }
+  if(activeGrid)renderFollow(dragging?(previewTime||0):(audios[0]?.currentTime||0));
   window.dispatchEvent(new CustomEvent('tj-score-zoom-change',{detail:{zoom:scoreZoom}}));
  }
 
