@@ -738,6 +738,7 @@
 
   // ---------- Keyboard Listener ----------
   document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (testingMode && panelOpen) {
       e.preventDefault();
       e.stopPropagation();
