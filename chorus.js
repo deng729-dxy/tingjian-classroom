@@ -28,6 +28,10 @@
     const canImport = isTeacher();
     if (chorusImportBtn) chorusImportBtn.hidden = !canImport;
     groupEl.hidden = !canImport && !st.songs.length;
+    if (st.active || st.activeFullSplitSong) {
+      const exportBtn = document.getElementById('exportVideoBtn');
+      if (exportBtn) exportBtn.hidden = !canImport;
+    }
     if (canImport) refreshChorusSyncDots();
   }
 
@@ -43,8 +47,13 @@
   barEl.hidden = true;
   barEl.innerHTML = `
     <div class="chorus-parts-row">
-      <div class="chorus-quick-btns" data-ch-quick></div>
-      <div class="chorus-check-btns" data-ch-checks></div>
+      <div class="chorus-rail chorus-quick-rail">
+        <div class="chorus-quick-btns" data-ch-quick role="group" aria-label="快捷声部切换"></div>
+      </div>
+      <div class="chorus-rail chorus-check-rail">
+        <span class="chorus-rail-label">自由组合</span>
+        <div class="chorus-check-btns" data-ch-checks role="group" aria-label="声部自由组合"></div>
+      </div>
     </div>
     <div class="chorus-transport-row">
       <button type="button" class="chorus-play-btn" data-ch-play disabled>▶ 播放</button>
@@ -52,16 +61,19 @@
         <input type="range" min="0" max="1" step="0.01" value="0" data-ch-seek disabled aria-label="合唱播放进度">
         <span data-ch-time>00:00 / 00:00</span>
       </div>
-      <label class="mixer-item speed-item"><span>速度</span>
-        <select data-ch-speed>
-          <option value="0.5">0.5×</option>
-          <option value="0.67">0.67×</option>
-          <option value="0.75">0.75×</option>
-          <option value="0.85">0.85×</option>
-          <option value="1" selected>1.0×</option>
-        </select>
-      </label>
-      <span class="chorus-status-pill" data-ch-status>准备中…</span>
+      <div class="chorus-meta-controls">
+        <label class="mixer-item speed-item"><span>速度</span>
+          <select data-ch-speed aria-label="合唱播放速度">
+            <option value="0.5">0.5×</option>
+            <option value="0.67">0.67×</option>
+            <option value="0.75">0.75×</option>
+            <option value="0.85">0.85×</option>
+            <option value="1" selected>1.0×</option>
+            <option value="1.25">1.25×</option>
+          </select>
+        </label>
+        <span class="chorus-status-pill" data-ch-status role="status">准备中…</span>
+      </div>
     </div>
   `;
   footerEl.after(barEl);
@@ -75,7 +87,9 @@
   const quickEl = cq('[data-ch-quick]');
   const checksEl = cq('[data-ch-checks]');
 
-  // 3. 合唱播放引擎状态（Web Audio API 统一时钟）
+  const isMobileOrWeChat = () => /MicroMessenger|iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent || '') || window.innerWidth <= 768;
+
+  // 3. 合唱播放引擎状态（Web Audio API 统一时钟 + 按需轻量化加载 + 漂移校准）
   const st = {
     active: false,             // multi_part 播放引擎激活态
     activeFullSplitSong: null, // full_split 合唱曲目激活态（复用单声部双轨播放器）
@@ -87,16 +101,24 @@
     audioCtx: null,
     masterGain: null,
     compressor: null,
+    audioUnlocked: false,
     buffers: new Map(),        // trackId -> AudioBuffer
+    trackState: new Map(),     // trackId -> 'idle' | 'loading' | 'ready' | 'error'
+    trackProgress: new Map(),  // trackId -> 0..100
+    loadingPromises: new Map(),// trackId -> Promise<AudioBuffer>
+    abortCtrls: new Map(),     // trackId -> AbortController
     enabled: new Map(),        // trackId -> boolean
     gains: new Map(),          // trackId -> GainNode
-    sources: [],               // active AudioBufferSourceNodes
+    sources: [],               // [{ trackId, src, startedAtCtx, startedOffset, rate }]
     duration: 0,
+    durationFromAudio: false,
     playing: false,
+    pendingPlay: false,
     offset: 0,
     startedAt: 0,
     rate: 1.0,
     rafId: 0,
+    lastDriftCheckTs: 0,
     lastRowKey: '',
     draggingSeek: false,
     loadEpoch: 0,
@@ -105,6 +127,7 @@
 
   function chUrl(song, file) {
     if (!song || !file) return '';
+    if (/^(https?:|blob:|data:|\/)/i.test(file)) return file;
     const rev = song.mediaRevision || '';
     const base = song.base || `chorus/${song.id}/`;
     const u = base + file;
@@ -115,37 +138,90 @@
     return song?.choralMode === 'full_split' ? 'full_split' : 'multi_part';
   }
 
+  function scoreAudioFormat(url) {
+    const clean = String(url || '').split('?')[0].toLowerCase();
+    if (clean.endsWith('.m4a') || clean.endsWith('.aac')) return 4;
+    if (clean.endsWith('.mp3')) return 3;
+    if (clean.endsWith('.ogg') || clean.endsWith('.opus')) return 2;
+    if (clean.endsWith('.wav') || clean.endsWith('.flac')) return 1;
+    return 2;
+  }
+
+  function pickLightweightSrc(item) {
+    if (!item) return '';
+    const candidates = [];
+    if (typeof item === 'string') candidates.push(item);
+    else {
+      [item.lightAudioUrl, item.compressedUrl, item.m4aUrl, item.mp3Url, item.audioUrl, item.src, item.fallbackSrc, item.wavUrl]
+        .forEach(u => { if (typeof u === 'string' && u.trim()) candidates.push(u.trim()); });
+      if (Array.isArray(item.sources)) {
+        item.sources.forEach(u => { if (typeof u === 'string' && u.trim()) candidates.push(u.trim()); });
+      }
+    }
+    if (!candidates.length) return '';
+    let best = candidates[0];
+    let bestScore = scoreAudioFormat(best);
+    for (let i = 1; i < candidates.length; i++) {
+      const sc = scoreAudioFormat(candidates[i]);
+      if (sc > bestScore) { best = candidates[i]; bestScore = sc; }
+    }
+    return best;
+  }
+
   function getPlayableTracks(song) {
     if (!song || getChoralMode(song) === 'full_split') return [];
     const list = [];
     if (Array.isArray(song.parts) && song.parts.length) {
       song.parts.forEach((p, idx) => {
-        if (p?.audioUrl) {
+        const src = pickLightweightSrc(p);
+        if (src) {
           list.push({
             id: p.id || `part-${idx + 1}`,
             label: p.name || `声部 ${idx + 1}`,
-            src: p.audioUrl,
+            src,
+            isAccompaniment: false,
           });
         }
       });
-      if (song.accompanimentUrl) {
-        list.push({ id: '__acc__', label: '总伴奏', src: song.accompanimentUrl });
+      const accSrc = pickLightweightSrc({
+        m4aUrl: song.accompanimentM4aUrl,
+        mp3Url: song.accompanimentMp3Url,
+        audioUrl: song.accompanimentUrl,
+        wavUrl: song.accompanimentWavUrl,
+      });
+      if (accSrc) {
+        list.push({ id: '__acc__', label: '伴奏', src: accSrc, isAccompaniment: true });
       }
       return list;
     }
     if (Array.isArray(song.tracks)) {
-      return song.tracks.filter(t => t && t.src).map((t, idx) => ({
-        id: t.id || `tr-${idx + 1}`,
-        label: t.label || t.id || `声部 ${idx + 1}`,
-        src: t.src,
-      }));
+      song.tracks.forEach((t, idx) => {
+        const src = pickLightweightSrc(t);
+        if (!src) return;
+        const isAcc = !!t.isAccompaniment || t.id === '__acc__';
+        list.push({
+          id: t.id || `tr-${idx + 1}`,
+          label: t.label || t.id || (isAcc ? '伴奏' : `声部 ${idx + 1}`),
+          src,
+          isAccompaniment: isAcc,
+        });
+      });
+      const accSrc = pickLightweightSrc({
+        m4aUrl: song.accompanimentM4aUrl,
+        mp3Url: song.accompanimentMp3Url,
+        audioUrl: song.accompanimentUrl,
+      });
+      if (accSrc && !list.some(x => x.isAccompaniment)) {
+        list.push({ id: '__acc__', label: '伴奏', src: accSrc, isAccompaniment: true });
+      }
+      return list;
     }
     return [];
   }
 
   function getPartCount(song) {
     if (Array.isArray(song?.parts)) return song.parts.length;
-    if (Array.isArray(song?.tracks)) return song.tracks.length;
+    if (Array.isArray(song?.tracks)) return song.tracks.filter(t => !t?.isAccompaniment && t?.id !== '__acc__').length;
     return 0;
   }
 
@@ -160,11 +236,11 @@
       const AC = window.AudioContext || window.webkitAudioContext;
       st.audioCtx = new AC();
       st.compressor = st.audioCtx.createDynamicsCompressor();
-      st.compressor.threshold.value = -12;
-      st.compressor.knee.value = 18;
+      st.compressor.threshold.value = -10;
+      st.compressor.knee.value = 16;
       st.compressor.ratio.value = 6;
-      st.compressor.attack.value = 0.005;
-      st.compressor.release.value = 0.12;
+      st.compressor.attack.value = 0.003;
+      st.compressor.release.value = 0.14;
       st.masterGain = st.audioCtx.createGain();
       st.masterGain.gain.value = 0.92;
       st.compressor.connect(st.masterGain);
@@ -175,34 +251,96 @@
     }
   }
 
+  // iOS Safari / 微信浏览器用户手势内同步解锁 AudioContext
+  function unlockAudioContextSync() {
+    ensureAudioCtx();
+    if (!st.audioCtx) return;
+    try {
+      if (st.audioCtx.state === 'suspended') st.audioCtx.resume().catch(() => {});
+      if (!st.audioUnlocked) {
+        const silent = st.audioCtx.createBuffer(1, 1, 22050);
+        const src = st.audioCtx.createBufferSource();
+        src.buffer = silent;
+        src.connect(st.audioCtx.destination);
+        src.start(0);
+        st.audioUnlocked = true;
+      }
+    } catch {}
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('WeixinJSBridgeReady', () => {
+      if (st.active) unlockAudioContextSync();
+    }, false);
+  }
+
   function currentTime() {
-    if (!st.playing || !st.audioCtx) return Math.max(0, Math.min(st.duration, st.offset));
+    if (!st.playing || !st.audioCtx) return Math.max(0, Math.min(st.duration || 0, st.offset));
     const elapsed = (st.audioCtx.currentTime - st.startedAt) * st.rate;
-    return Math.max(0, Math.min(st.duration, st.offset + elapsed));
+    const dur = st.duration || Number.MAX_SAFE_INTEGER;
+    return Math.max(0, Math.min(dur, st.offset + elapsed));
   }
 
   function stopSources() {
-    for (const src of st.sources) {
-      try { src.onended = null; src.stop(); src.disconnect(); } catch {}
+    for (const entry of st.sources) {
+      try {
+        entry.src.onended = null;
+        entry.src.stop();
+        entry.src.disconnect();
+      } catch {}
     }
     st.sources = [];
   }
 
-  function applyTrackGains() {
-    if (!st.song) return;
-    let activeCount = 0;
-    for (const tr of st.tracks) {
-      if (st.enabled.get(tr.id)) activeCount++;
+  function releaseChorusAudioMemory() {
+    stopSources();
+    for (const ctrl of st.abortCtrls.values()) {
+      try { ctrl.abort(); } catch {}
     }
-    const targetGain = activeCount <= 1 ? 0.92 : Math.min(0.85, 0.95 / Math.sqrt(activeCount));
+    st.abortCtrls.clear();
+    for (const g of st.gains.values()) {
+      try { g.disconnect(); } catch {}
+    }
+    st.gains.clear();
+    st.buffers.clear();
+    st.trackState.clear();
+    st.trackProgress.clear();
+    st.loadingPromises.clear();
+    st.pendingPlay = false;
+  }
+
+  function computeTrackGain(tr) {
+    if (!st.enabled.get(tr.id)) return 0;
+    let activeCount = 0;
+    let hasVocal = false;
+    for (const item of st.tracks) {
+      if (st.enabled.get(item.id)) {
+        activeCount++;
+        if (!item.isAccompaniment) hasVocal = true;
+      }
+    }
+    if (activeCount <= 0) return 0;
+    if (activeCount === 1) return 0.95;
+    const baseGain = Math.min(0.82, 0.96 / Math.sqrt(activeCount));
+    if (tr.isAccompaniment && hasVocal) return baseGain * 0.85;
+    return baseGain;
+  }
+
+  function applyTrackGains(immediate) {
+    if (!st.song) return;
     const now = st.audioCtx ? st.audioCtx.currentTime : 0;
     for (const tr of st.tracks) {
       const g = st.gains.get(tr.id);
       if (!g) continue;
-      const val = st.enabled.get(tr.id) ? targetGain : 0;
+      const val = computeTrackGain(tr);
       try {
         g.gain.cancelScheduledValues(now);
-        g.gain.setTargetAtTime(val, now, 0.015);
+        if (immediate || !st.audioCtx) {
+          g.gain.setValueAtTime(val, now);
+        } else {
+          g.gain.setValueAtTime(g.gain.value, now);
+          g.gain.linearRampToValueAtTime(val, now + 0.025);
+        }
       } catch {
         g.gain.value = val;
       }
@@ -210,50 +348,217 @@
     syncPartButtonsUI();
   }
 
-  function startPlaybackAt(sec) {
+  function updateLoadingStatusText() {
+    if (!st.active || !st.song) return;
+    const loadingTracks = st.tracks.filter(tr => st.trackState.get(tr.id) === 'loading');
+    if (loadingTracks.length) {
+      const avgPct = Math.round(
+        loadingTracks.reduce((sum, tr) => sum + (st.trackProgress.get(tr.id) || 0), 0) / loadingTracks.length
+      );
+      statusEl.textContent = loadingTracks.length === 1
+        ? `加载「${loadingTracks[0].label}」${avgPct}%…`
+        : `加载 ${loadingTracks.length} 条声部 ${avgPct}%…`;
+      return;
+    }
+    const errTracks = st.tracks.filter(tr => st.trackState.get(tr.id) === 'error' && st.enabled.get(tr.id));
+    if (errTracks.length) {
+      statusEl.textContent = `声部「${errTracks[0].label}」加载失败，请重试`;
+      return;
+    }
+    const readyCount = st.tracks.filter(tr => st.trackState.get(tr.id) === 'ready').length;
+    if (st.playing) return;
+    if (readyCount === 0 && st.tracks.length > 0) {
+      statusEl.textContent = isMobileOrWeChat()
+        ? '已就绪 · 点「播放」按需加载已选声部'
+        : `${st.tracks.length} 条声部待加载`;
+    } else if (readyCount > 0) {
+      statusEl.textContent = `${readyCount}/${st.tracks.length} 轨已就绪 · ${st.song.subtitle || ''}`;
+    }
+  }
+
+  async function fetchArrayBufferWithProgress(url, signal, onPct) {
+    const r = await fetch(url, { signal });
+    if (!r.ok) throw new Error(`音频加载失败 (${r.status})`);
+    const total = Number(r.headers.get('content-length')) || 0;
+    if (!r.body || typeof r.body.getReader !== 'function' || !total) {
+      if (onPct) onPct(30);
+      const ab = await r.arrayBuffer();
+      if (onPct) onPct(92);
+      return ab;
+    }
+    const reader = r.body.getReader();
+    const chunks = [];
+    let received = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        received += value.byteLength;
+        if (onPct) onPct(Math.min(92, Math.round((received / total) * 92)));
+      }
+    }
+    const merged = new Uint8Array(received);
+    let pos = 0;
+    for (const c of chunks) {
+      merged.set(c, pos);
+      pos += c.byteLength;
+    }
+    return merged.buffer;
+  }
+
+  function attachTrackToLivePlayback(tr) {
+    if (!st.playing || !st.audioCtx) return;
+    if (st.sources.some(e => e.trackId === tr.id)) return;
+    const buf = st.buffers.get(tr.id);
+    if (!buf) return;
+
+    let g = st.gains.get(tr.id);
+    if (!g) {
+      g = st.audioCtx.createGain();
+      g.connect(st.compressor);
+      st.gains.set(tr.id, g);
+    }
+    const now = st.audioCtx.currentTime;
+    const when = now + 0.03;
+    const offsetAtWhen = Math.max(0, st.offset + (when - st.startedAt) * st.rate);
+    if (offsetAtWhen >= buf.duration - 0.05) return;
+
+    g.gain.cancelScheduledValues(now);
+    g.gain.setValueAtTime(0, now);
+
+    const src = st.audioCtx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = st.rate;
+    src.connect(g);
+    src.start(when, offsetAtWhen);
+    st.sources.push({
+      trackId: tr.id,
+      src,
+      startedAtCtx: when,
+      startedOffset: offsetAtWhen,
+      rate: st.rate,
+    });
+    applyTrackGains(false);
+  }
+
+  function loadTrackBuffer(tr, epoch) {
+    if (!tr || !st.song) return Promise.reject(new Error('无效声部'));
+    if (st.buffers.has(tr.id)) return Promise.resolve(st.buffers.get(tr.id));
+    if (st.loadingPromises.has(tr.id)) return st.loadingPromises.get(tr.id);
+
+    ensureAudioCtx();
+    const ctrl = new AbortController();
+    st.abortCtrls.set(tr.id, ctrl);
+    st.trackState.set(tr.id, 'loading');
+    st.trackProgress.set(tr.id, 5);
+    syncPartButtonsUI();
+    updateLoadingStatusText();
+
+    const p = (async () => {
+      try {
+        const ab = await fetchArrayBufferWithProgress(
+          chUrl(st.song, tr.src),
+          ctrl.signal,
+          pct => {
+            if (epoch !== st.loadEpoch || !st.active) return;
+            st.trackProgress.set(tr.id, pct);
+            updateLoadingStatusText();
+          }
+        );
+        if (epoch !== st.loadEpoch || !st.active) throw new Error('ABORTED');
+        st.trackProgress.set(tr.id, 95);
+        updateLoadingStatusText();
+        const buf = await st.audioCtx.decodeAudioData(ab);
+        if (epoch !== st.loadEpoch || !st.active) throw new Error('ABORTED');
+
+        st.buffers.set(tr.id, buf);
+        st.trackState.set(tr.id, 'ready');
+        st.trackProgress.set(tr.id, 100);
+
+        if (!st.durationFromAudio || buf.duration > st.duration) {
+          st.duration = st.durationFromAudio ? Math.max(st.duration, buf.duration) : buf.duration;
+          st.durationFromAudio = true;
+          seekEl.max = st.duration;
+          seekEl.disabled = false;
+          if (!st.draggingSeek) {
+            const cur = currentTime();
+            timeEl.textContent = `${fmtTime(cur)} / ${fmtTime(st.duration)}`;
+          }
+        }
+        syncPartButtonsUI();
+        updateLoadingStatusText();
+
+        if (st.playing && st.enabled.get(tr.id)) {
+          attachTrackToLivePlayback(tr);
+        }
+        return buf;
+      } catch (err) {
+        if (epoch === st.loadEpoch && st.active && err?.name !== 'AbortError' && err?.message !== 'ABORTED') {
+          st.trackState.set(tr.id, 'error');
+          st.trackProgress.set(tr.id, 0);
+          syncPartButtonsUI();
+          updateLoadingStatusText();
+        }
+        throw err;
+      } finally {
+        st.abortCtrls.delete(tr.id);
+        st.loadingPromises.delete(tr.id);
+      }
+    })();
+
+    st.loadingPromises.set(tr.id, p);
+    return p;
+  }
+
+  function startPlaybackAt(sec, isResync) {
     if (!st.song || !st.buffers.size) return;
     ensureAudioCtx();
     stopSources();
-    st.offset = Math.max(0, Math.min(st.duration, sec));
-    if (st.offset >= st.duration - 0.05) st.offset = 0;
+    const maxDur = st.duration || 0;
+    st.offset = Math.max(0, Math.min(maxDur, sec));
+    if (maxDur > 0 && st.offset >= maxDur - 0.05) st.offset = 0;
 
-    const startWhen = st.audioCtx.currentTime + 0.02;
-    let primarySrc = null;
+    const now = st.audioCtx.currentTime;
+    const startWhen = now + (isResync ? 0.015 : 0.025);
     for (const tr of st.tracks) {
       const buf = st.buffers.get(tr.id);
-      if (!buf) continue;
+      if (!buf || st.offset >= buf.duration - 0.05) continue;
       let g = st.gains.get(tr.id);
       if (!g) {
         g = st.audioCtx.createGain();
         g.connect(st.compressor);
         st.gains.set(tr.id, g);
       }
+      const targetVal = computeTrackGain(tr);
+      g.gain.cancelScheduledValues(now);
+      if (isResync) {
+        g.gain.setValueAtTime(targetVal * 0.6, now);
+        g.gain.linearRampToValueAtTime(targetVal, startWhen + 0.02);
+      } else {
+        g.gain.setValueAtTime(targetVal, now);
+      }
       const src = st.audioCtx.createBufferSource();
       src.buffer = buf;
       src.playbackRate.value = st.rate;
       src.connect(g);
       src.start(startWhen, st.offset);
-      st.sources.push(src);
-      if (!primarySrc) primarySrc = src;
+      st.sources.push({
+        trackId: tr.id,
+        src,
+        startedAtCtx: startWhen,
+        startedOffset: st.offset,
+        rate: st.rate,
+      });
     }
 
     st.startedAt = startWhen;
     st.playing = true;
-    applyTrackGains();
+    st.pendingPlay = false;
+    st.lastDriftCheckTs = performance.now();
+    playBtn.disabled = false;
     playBtn.textContent = 'Ⅱ 暂停';
-
-    if (primarySrc) {
-      primarySrc.onended = () => {
-        if (!st.playing) return;
-        if (currentTime() >= st.duration - 0.15) {
-          pausePlayback();
-          st.offset = 0;
-          seekEl.value = 0;
-          timeEl.textContent = `00:00 / ${fmtTime(st.duration)}`;
-          renderChorusFollow(0);
-        }
-      };
-    }
+    syncPartButtonsUI();
   }
 
   function pausePlayback() {
@@ -261,8 +566,11 @@
       st.offset = currentTime();
       st.playing = false;
     }
+    st.pendingPlay = false;
     stopSources();
+    playBtn.disabled = !st.tracks.length;
     playBtn.textContent = '▶ 播放';
+    updateLoadingStatusText();
   }
 
   function seekTo(sec) {
@@ -271,16 +579,31 @@
     st.lastRowKey = '';
     seekEl.value = t;
     timeEl.textContent = `${fmtTime(t)} / ${fmtTime(st.duration)}`;
-    if (st.playing) startPlaybackAt(t);
+    if (st.playing) startPlaybackAt(t, false);
     else renderChorusFollow(t);
+  }
+
+  function onTrackSelectionChanged() {
+    applyTrackGains(false);
+    if (!st.song) return;
+    const epoch = st.loadEpoch;
+    const missingEnabled = st.tracks.filter(tr => st.enabled.get(tr.id) && !st.buffers.has(tr.id));
+    if (missingEnabled.length && (st.playing || !isMobileOrWeChat())) {
+      missingEnabled.forEach(tr => {
+        loadTrackBuffer(tr, epoch).catch(() => {});
+      });
+    } else {
+      updateLoadingStatusText();
+    }
   }
 
   function syncPartButtonsUI() {
     if (!st.song) return;
     const tracks = st.tracks;
     const allOn = tracks.length > 0 && tracks.every(tr => !!st.enabled.get(tr.id));
-    const soloId = tracks.filter(tr => !!st.enabled.get(tr.id)).length === 1
-      ? tracks.find(tr => !!st.enabled.get(tr.id))?.id : null;
+    const enabledTracks = tracks.filter(tr => !!st.enabled.get(tr.id));
+    const soloId = enabledTracks.length === 1 && !enabledTracks[0].isAccompaniment
+      ? enabledTracks[0].id : null;
 
     quickEl.querySelectorAll('button[data-quick]').forEach(btn => {
       const qVal = btn.dataset.quick;
@@ -289,8 +612,16 @@
       btn.setAttribute('aria-pressed', String(isOn));
     });
     checksEl.querySelectorAll('input[data-track-id]').forEach(inp => {
-      inp.checked = !!st.enabled.get(inp.dataset.trackId);
-      inp.closest('label')?.classList.toggle('is-checked', inp.checked);
+      const id = inp.dataset.trackId;
+      const state = st.trackState.get(id) || 'idle';
+      inp.checked = !!st.enabled.get(id);
+      const pill = inp.closest('label');
+      if (pill) {
+        pill.classList.toggle('is-checked', inp.checked);
+        pill.classList.toggle('is-loading', state === 'loading');
+        pill.classList.toggle('is-ready', state === 'ready');
+        pill.classList.toggle('is-error', state === 'error');
+      }
     });
   }
 
@@ -301,41 +632,46 @@
 
     const allBtn = document.createElement('button');
     allBtn.type = 'button';
-    allBtn.className = 'ch-part-btn';
+    allBtn.className = 'ch-part-btn ch-part-all-btn';
     allBtn.dataset.quick = '__all__';
     allBtn.textContent = '合奏(全选)';
     allBtn.onclick = () => {
       tracks.forEach(tr => st.enabled.set(tr.id, true));
-      applyTrackGains();
+      onTrackSelectionChanged();
     };
     quickEl.append(allBtn);
 
     tracks.forEach(tr => {
-      const soloBtn = document.createElement('button');
-      soloBtn.type = 'button';
-      soloBtn.className = 'ch-part-btn';
-      soloBtn.dataset.quick = tr.id;
-      const shortName = tr.label && tr.label.length <= 8 ? tr.label : tr.id;
-      soloBtn.textContent = `只听 ${shortName}`;
-      soloBtn.onclick = () => {
-        tracks.forEach(x => st.enabled.set(x.id, x.id === tr.id));
-        applyTrackGains();
-      };
-      quickEl.append(soloBtn);
+      if (!tr.isAccompaniment) {
+        const soloBtn = document.createElement('button');
+        soloBtn.type = 'button';
+        soloBtn.className = 'ch-part-btn';
+        soloBtn.dataset.quick = tr.id;
+        const shortName = tr.label && tr.label.length <= 8 ? tr.label : tr.id;
+        soloBtn.textContent = `只听 ${shortName}`;
+        soloBtn.onclick = () => {
+          tracks.forEach(x => st.enabled.set(x.id, x.id === tr.id));
+          onTrackSelectionChanged();
+        };
+        quickEl.append(soloBtn);
+      }
 
       const lbl = document.createElement('label');
-      lbl.className = 'ch-check-pill';
+      lbl.className = 'ch-check-pill' + (tr.isAccompaniment ? ' is-acc-pill' : '');
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.dataset.trackId = tr.id;
-      cb.checked = true;
+      cb.checked = !!st.enabled.get(tr.id);
       cb.onchange = () => {
         st.enabled.set(tr.id, cb.checked);
-        applyTrackGains();
+        onTrackSelectionChanged();
       };
       const sp = document.createElement('span');
-      sp.textContent = tr.label;
-      lbl.append(cb, sp);
+      sp.textContent = tr.isAccompaniment ? `🎹 ${tr.label}` : tr.label;
+      const dot = document.createElement('i');
+      dot.className = 'ch-track-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      lbl.append(cb, sp, dot);
       checksEl.append(lbl);
     });
     syncPartButtonsUI();
@@ -346,15 +682,18 @@
     const cur = GridSweepEngine.stateAt(st.grid, t, st.duration);
     const allSweeps = scoresEl.querySelectorAll('.grid-sweep-block');
     const showBar = document.getElementById('showBar')?.checked !== false;
+    const hasLoading = st.tracks.some(tr => st.trackState.get(tr.id) === 'loading');
     if (!cur || !showBar) {
       allSweeps.forEach(el => { el.hidden = true; });
-      if (st.song?.leadInMeasures && t < (st.grid.timeline[0]?.startTime || 0)) {
+      if (!hasLoading && st.song?.leadInMeasures && t < (st.grid.timeline[0]?.startTime || 0)) {
         const left = Math.max(0, (st.grid.timeline[0]?.startTime || 0) - t);
         statusEl.textContent = `预备拍倒计时 ${left.toFixed(1)}s`;
       }
       return;
     }
-    statusEl.textContent = `第 ${cur.measureId} 小节 · ${st.song?.subtitle || ''}`;
+    if (!hasLoading && st.playing) {
+      statusEl.textContent = `第 ${cur.measureId} 小节 · ${st.song?.subtitle || ''}`;
+    }
     const targetPageNum = st.grid.perPage ? (cur.pageIndex + 1) : 1;
     const stage = scoresEl.querySelector(`.page[data-page="${targetPageNum}"]`);
     const sweepEl = stage?.querySelector('.grid-sweep-block');
@@ -396,6 +735,47 @@
     }
   }
 
+  function checkChorusDriftAndEnd(t) {
+    if (!st.playing || !st.audioCtx) return;
+    if (st.duration > 0 && t >= st.duration - 0.04) {
+      pausePlayback();
+      st.offset = 0;
+      seekEl.value = 0;
+      timeEl.textContent = `00:00 / ${fmtTime(st.duration)}`;
+      renderChorusFollow(0);
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - st.lastDriftCheckTs < 400) return;
+    st.lastDriftCheckTs = nowMs;
+
+    if (st.audioCtx.state === 'suspended') {
+      st.audioCtx.resume().catch(() => {});
+      return;
+    }
+    const ctxNow = st.audioCtx.currentTime;
+    let needResync = false;
+    for (const entry of st.sources) {
+      if (!st.enabled.get(entry.trackId)) continue;
+      const trackT = entry.startedOffset + (ctxNow - entry.startedAtCtx) * entry.rate;
+      if (Math.abs(trackT - t) > 0.04 || Math.abs(entry.rate - st.rate) > 0.001) {
+        needResync = true;
+        break;
+      }
+    }
+    if (!needResync) {
+      for (const tr of st.tracks) {
+        if (!st.enabled.get(tr.id)) continue;
+        const buf = st.buffers.get(tr.id);
+        if (buf && t < buf.duration - 0.1 && !st.sources.some(e => e.trackId === tr.id)) {
+          attachTrackToLivePlayback(tr);
+        }
+      }
+    } else {
+      startPlaybackAt(t, true);
+    }
+  }
+
   function tick() {
     if (st.active && st.playing) {
       const t = currentTime();
@@ -404,6 +784,7 @@
         timeEl.textContent = `${fmtTime(t)} / ${fmtTime(st.duration)}`;
       }
       renderChorusFollow(t);
+      checkChorusDriftAndEnd(t);
     }
     st.rafId = requestAnimationFrame(tick);
   }
@@ -454,14 +835,14 @@
     if (typeof window.tjUpdateSidebarHighlight === 'function') window.tjUpdateSidebarHighlight();
   }
 
-  // 顶部菜单栏完全统一：不再隐藏导出视频按钮，原谱 PDF 链接按曲目实际 PDF 显示
+  // 顶部菜单栏统一：合唱导出视频仅教师端可用，原谱 PDF 链接按曲目实际 PDF 显示
   function setChorusChrome(on, song) {
     document.body.classList.toggle('is-chorus-mode', on);
     footerEl.hidden = on;
     barEl.hidden = !on;
     const exportBtn = document.getElementById('exportVideoBtn');
     const pdfLink = document.querySelector('header.song-header a');
-    if (exportBtn) exportBtn.hidden = false;
+    if (exportBtn) exportBtn.hidden = on ? !isTeacher() : false;
     if (pdfLink) {
       if (on) {
         if (song?.pdfSrc) {
@@ -497,6 +878,35 @@
     };
   };
 
+  // 提供给 teaching-tools.js「分声部导出视频」的只读上下文（仅教师端多声部合唱使用）
+  window.tjGetChorusExportContext = function () {
+    if (st.activeFullSplitSong) {
+      return {
+        isChorus: true,
+        choralMode: 'full_split',
+        song: st.activeFullSplitSong,
+        title: st.activeFullSplitSong.title || '合唱',
+      };
+    }
+    if (!st.active || !st.song) return null;
+    return {
+      isChorus: true,
+      choralMode: 'multi_part',
+      song: st.song,
+      title: st.song.title || '合唱',
+      grid: st.grid,
+      tracks: st.tracks.map(tr => ({
+        id: tr.id,
+        label: tr.label,
+        src: tr.src,
+        url: chUrl(st.song, tr.src),
+        isAccompaniment: !!tr.isAccompaniment,
+      })),
+      enabledIds: st.tracks.filter(tr => !!st.enabled.get(tr.id)).map(tr => tr.id),
+      pauseChorus: () => pausePlayback(),
+    };
+  };
+
   window.tjApplyChorusGridTimeline = function (songId, payload) {
     if (!songId || !payload) return;
     try { localStorage.setItem(LS_PREFIX + songId, JSON.stringify(payload)); } catch {}
@@ -520,6 +930,7 @@
     if (st.enteringFullSplit) return;
     if (st.active) {
       pausePlayback();
+      releaseChorusAudioMemory();
       st.active = false;
       st.song = null;
       st.tracks = [];
@@ -528,9 +939,22 @@
     }
     if (st.activeFullSplitSong) {
       st.activeFullSplitSong = null;
+      const exportBtn = document.getElementById('exportVideoBtn');
+      if (exportBtn) exportBtn.hidden = false;
       highlightChorusSidebar('');
     }
   };
+
+  function estimateGridDuration(grid) {
+    if (!grid) return 0;
+    if (Number(grid.duration) > 0) return Number(grid.duration);
+    const tl = Array.isArray(grid.timeline) ? grid.timeline : [];
+    if (tl.length) {
+      const last = tl[tl.length - 1];
+      return Number(last.endTime || last.startTime || 0);
+    }
+    return 0;
+  }
 
   async function openChorusSong(song) {
     const mode = getChoralMode(song);
@@ -539,6 +963,7 @@
     if (mode === 'full_split') {
       if (st.active) {
         pausePlayback();
+        releaseChorusAudioMemory();
         st.active = false;
         st.song = null;
         st.tracks = [];
@@ -554,6 +979,8 @@
       } finally {
         st.enteringFullSplit = false;
       }
+      const exportBtn = document.getElementById('exportVideoBtn');
+      if (exportBtn) exportBtn.hidden = !isTeacher();
       highlightChorusSidebar(song.id);
       return;
     }
@@ -563,6 +990,8 @@
     if (typeof window.tjClearSoloSelection === 'function') window.tjClearSoloSelection();
     else if (typeof pause === 'function') pause();
     pausePlayback();
+    releaseChorusAudioMemory();
+
     const epoch = ++st.loadEpoch;
     const tracks = getPlayableTracks(song);
     st.active = true;
@@ -570,23 +999,29 @@
     st.tracks = tracks;
     st.offset = 0;
     st.duration = 0;
+    st.durationFromAudio = false;
     st.lastRowKey = '';
-    st.buffers.clear();
-    st.gains.clear();
-    tracks.forEach(tr => st.enabled.set(tr.id, true));
+    st.enabled.clear();
+    tracks.forEach(tr => {
+      st.enabled.set(tr.id, true);
+      st.trackState.set(tr.id, 'idle');
+      st.trackProgress.set(tr.id, 0);
+    });
 
     const h1 = document.querySelector('.song-heading h1');
     if (h1) h1.textContent = `${song.title}（合唱）`;
     setChorusChrome(true, song);
     buildPartControls(tracks);
 
-    playBtn.disabled = true;
+    playBtn.disabled = !tracks.length;
     seekEl.disabled = true;
     seekEl.value = 0;
     timeEl.textContent = '00:00 / 00:00';
-    statusEl.textContent = tracks.length ? `正在加载 ${tracks.length} 条声部音频…` : '已加载合唱谱面（声部音频待上传）';
+    statusEl.textContent = tracks.length
+      ? (isMobileOrWeChat() ? '正在加载合唱简谱…' : `正在加载合唱简谱与 ${tracks.length} 条声部…`)
+      : '已加载合唱谱面（声部音频待上传）';
 
-    // 1. 加载网格时间轴
+    // 1. 加载网格时间轴并优先渲染简谱（不阻塞首屏视觉）
     let rawGrid = null, lsGrid = null;
     try {
       const ls = localStorage.getItem(LS_PREFIX + song.id);
@@ -607,44 +1042,83 @@
     if (st.grid && typeof window.tjSetGridCursorMode === 'function') {
       window.tjSetGridCursorMode(st.grid.cursorMode || 'highlight');
     }
+    const estDur = estimateGridDuration(st.grid);
+    if (estDur > 0) {
+      st.duration = estDur;
+      seekEl.max = estDur;
+      seekEl.disabled = false;
+      timeEl.textContent = `00:00 / ${fmtTime(estDur)}`;
+    }
     renderChorusPages(song, st.grid);
+    renderChorusFollow(0);
 
     if (!tracks.length) return;
 
-    // 2. 并行拉取并解码全部声部音频到统一 Web Audio 时钟
-    try {
-      ensureAudioCtx();
-      const decoded = await Promise.all(tracks.map(async tr => {
-        const r = await fetch(chUrl(song, tr.src));
-        if (!r.ok) throw new Error(`音频 ${tr.label} 加载失败 (${r.status})`);
-        const ab = await r.arrayBuffer();
-        const buf = await st.audioCtx.decodeAudioData(ab);
-        return { id: tr.id, buf };
-      }));
-      if (epoch !== st.loadEpoch || !st.active) return;
-
-      let maxDur = 0;
-      decoded.forEach(({ id, buf }) => {
-        st.buffers.set(id, buf);
-        if (buf.duration > maxDur) maxDur = buf.duration;
-      });
-      st.duration = maxDur;
-      seekEl.max = maxDur;
-      seekEl.disabled = false;
+    // 2. 手机端 / 微信端改为按需加载：先显示简谱与控制台，点击播放时只下载当前勾选声部
+    if (isMobileOrWeChat()) {
       playBtn.disabled = false;
-      timeEl.textContent = `00:00 / ${fmtTime(maxDur)}`;
-      statusEl.textContent = `${tracks.length} 声部已同步就绪 · ${song.subtitle || ''}`;
-      renderChorusFollow(0);
+      updateLoadingStatusText();
+      return;
+    }
+
+    // 3. 桌面端并行按需预加载当前已勾选的声部（带真实百分比）
+    const toPreload = tracks.filter(tr => st.enabled.get(tr.id));
+    try {
+      await Promise.all(toPreload.map(tr => loadTrackBuffer(tr, epoch)));
+      if (epoch !== st.loadEpoch || !st.active) return;
+      playBtn.disabled = false;
+      updateLoadingStatusText();
+      renderChorusFollow(currentTime());
     } catch (err) {
       if (epoch !== st.loadEpoch || !st.active) return;
-      statusEl.textContent = '加载失败：' + (err?.message || String(err));
+      if (st.buffers.size > 0) playBtn.disabled = false;
+      updateLoadingStatusText();
     }
   }
 
-  // 播放栏事件绑定
-  playBtn.onclick = () => {
-    if (st.playing) pausePlayback();
-    else startPlaybackAt(st.offset);
+  // 播放栏事件绑定（iOS / 微信手势内同步解锁 AudioContext，并按需加载已选声部）
+  playBtn.onclick = async () => {
+    if (!st.active || !st.song || !st.tracks.length) return;
+    if (st.playing) {
+      pausePlayback();
+      return;
+    }
+    unlockAudioContextSync();
+
+    let enabledTracks = st.tracks.filter(tr => st.enabled.get(tr.id));
+    if (!enabledTracks.length) {
+      // 用户取消勾选了全部声部时，自动恢复全选以便有声音播放
+      st.tracks.forEach(tr => st.enabled.set(tr.id, true));
+      syncPartButtonsUI();
+      enabledTracks = st.tracks.slice();
+    }
+
+    const missing = enabledTracks.filter(tr => !st.buffers.has(tr.id));
+    if (!missing.length) {
+      startPlaybackAt(st.offset, false);
+      return;
+    }
+
+    const epoch = st.loadEpoch;
+    st.pendingPlay = true;
+    playBtn.disabled = true;
+    playBtn.textContent = '加载中…';
+    updateLoadingStatusText();
+
+    try {
+      await Promise.all(missing.map(tr => loadTrackBuffer(tr, epoch)));
+      if (epoch !== st.loadEpoch || !st.active || !st.pendingPlay) return;
+      if (st.audioCtx && st.audioCtx.state === 'suspended') {
+        await st.audioCtx.resume().catch(() => {});
+      }
+      startPlaybackAt(st.offset, false);
+    } catch (err) {
+      if (epoch !== st.loadEpoch || !st.active) return;
+      st.pendingPlay = false;
+      playBtn.disabled = false;
+      playBtn.textContent = '▶ 播放';
+      statusEl.textContent = '加载失败：' + (err?.message || '请检查网络后重试');
+    }
   };
   seekEl.oninput = () => {
     st.draggingSeek = true;
@@ -658,10 +1132,20 @@
   };
   speedEl.onchange = () => {
     const newRate = Number(speedEl.value) || 1;
-    if (st.playing) {
+    if (st.playing && st.audioCtx) {
       const cur = currentTime();
+      const now = st.audioCtx.currentTime;
+      st.offset = cur;
+      st.startedAt = now;
       st.rate = newRate;
-      startPlaybackAt(cur);
+      for (const entry of st.sources) {
+        try {
+          entry.src.playbackRate.setValueAtTime(newRate, now);
+          entry.startedOffset = cur;
+          entry.startedAtCtx = now;
+          entry.rate = newRate;
+        } catch {}
+      }
     } else {
       st.rate = newRate;
     }

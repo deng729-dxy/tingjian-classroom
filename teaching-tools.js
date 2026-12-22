@@ -748,7 +748,7 @@
         <h2>导出高清动态简谱视频 (MP4)</h2>
         <button type="button" class="ev-close" data-ev-close>关闭</button>
       </div>
-      <div class="ev-group">
+      <div class="ev-group" data-ev-solo-group>
         <p class="ev-group-title">音轨选择</p>
         <label class="ev-radio" data-ev-opt="original">
           <input type="radio" name="evTrack" value="original" checked>
@@ -763,6 +763,12 @@
           <span>纯人声（仅导唱轨）</span>
         </label>
         <p class="ev-note" data-ev-tracknote>正在检测当前曲目可用音轨…</p>
+      </div>
+      <div class="ev-group" data-ev-chorus-group hidden>
+        <p class="ev-group-title">合唱声部选择（默认跟随底部控制台）</p>
+        <div class="ev-chorus-quick" data-ev-chorus-quick></div>
+        <div class="ev-chorus-checks" data-ev-chorus-checks></div>
+        <p class="ev-note" data-ev-chorus-note>请选择要混音导出的声部…</p>
       </div>
       <div class="ev-group">
         <p class="ev-group-title">指示样式</p>
@@ -817,10 +823,17 @@
     const progText = eq('[data-ev-progtext]');
     const progFill = eq('[data-ev-progfill]');
     const trackNote = eq('[data-ev-tracknote]');
+    const soloGroup = eq('[data-ev-solo-group]');
+    const chorusGroup = eq('[data-ev-chorus-group]');
+    const chorusQuickEl = eq('[data-ev-chorus-quick]');
+    const chorusChecksEl = eq('[data-ev-chorus-checks]');
+    const chorusNoteEl = eq('[data-ev-chorus-note]');
 
     let exporting = false;
     let exportCancelled = false;
     let availTracks = { accUrl: '', vocUrl: '', hasAcc: false, hasVoc: false };
+    let chorusExportCtx = null;
+    const isMultiPartChorus = () => !!(chorusExportCtx && chorusExportCtx.isChorus && chorusExportCtx.choralMode === 'multi_part');
 
     function setProgress(pct, text) {
       progWrap.hidden = false;
@@ -830,10 +843,125 @@
     }
 
     function getSongTitleForFile() {
-      const raw = (typeof selectedSong !== 'undefined' && selectedSong?.title)
+      const raw = (chorusExportCtx && chorusExportCtx.title)
+        || (typeof selectedSong !== 'undefined' && selectedSong?.title)
         || document.querySelector('.song-heading h1')?.textContent
         || '动态简谱';
-      return String(raw).trim().replace(/[\\/:*?"<>|]+/g, '_') || '动态简谱';
+      return String(raw).replace(/（合唱）$/, '').trim().replace(/[\\/:*?"<>|]+/g, '_') || '动态简谱';
+    }
+
+    function cleanChorusPartName(label) {
+      const stripped = String(label || '')
+        .replace(/\s*[（(][^）)]*[）)]\s*/g, '')
+        .replace(/[\\/:*?"<>|\s]+/g, '')
+        .trim();
+      return stripped || String(label || '声部').replace(/[\\/:*?"<>|\s]+/g, '');
+    }
+
+    function getSelectedChorusTracks() {
+      if (!isMultiPartChorus() || !chorusChecksEl) return [];
+      const checkedIds = new Set(
+        Array.from(chorusChecksEl.querySelectorAll('input[type="checkbox"]:checked'))
+          .map(i => i.value)
+      );
+      return (chorusExportCtx.tracks || []).filter(tr => checkedIds.has(tr.id));
+    }
+
+    function getChorusPartTag(allTracks, selectedTracks) {
+      if (!selectedTracks.length) return '未选声部';
+      if (allTracks.length > 1 && selectedTracks.length === allTracks.length) return '合奏';
+      if (selectedTracks.length === 1) {
+        if (selectedTracks[0].isAccompaniment) return '纯伴奏';
+        return `${cleanChorusPartName(selectedTracks[0].label)}独奏`;
+      }
+      return selectedTracks.map(tr => tr.isAccompaniment ? '伴奏' : cleanChorusPartName(tr.label)).join('+');
+    }
+
+    function syncChorusExportSelectionUI() {
+      if (!isMultiPartChorus()) return;
+      const allTracks = chorusExportCtx.tracks || [];
+      const selected = getSelectedChorusTracks();
+      const allOn = allTracks.length > 0 && selected.length === allTracks.length;
+      const soloId = selected.length === 1 && !selected[0].isAccompaniment ? selected[0].id : null;
+
+      chorusQuickEl?.querySelectorAll('button[data-ev-cq]').forEach(btn => {
+        const q = btn.dataset.evCq;
+        btn.classList.toggle('is-active', q === '__all__' ? allOn : soloId === q);
+      });
+      chorusChecksEl?.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        cb.closest('label')?.classList.toggle('is-checked', cb.checked);
+      });
+
+      if (!selected.length) {
+        chorusNoteEl.className = 'ev-note is-warn';
+        chorusNoteEl.textContent = '请至少勾选 1 个声部或伴奏后再导出。';
+        startBtn.disabled = true;
+      } else {
+        const tag = getChorusPartTag(allTracks, selected);
+        chorusNoteEl.className = 'ev-note';
+        chorusNoteEl.textContent = `已选 ${selected.length} 轨（自动防爆音均衡混音）· 导出标识：${getSongTitleForFile()}_${tag}.mp4`;
+        startBtn.disabled = false;
+      }
+    }
+
+    function setupChorusTrackPicker() {
+      chorusQuickEl.replaceChildren();
+      chorusChecksEl.replaceChildren();
+      const allTracks = chorusExportCtx?.tracks || [];
+      if (!allTracks.length) {
+        chorusNoteEl.className = 'ev-note is-warn';
+        chorusNoteEl.textContent = '当前合唱曲目暂无可导出的声部音频。';
+        startBtn.disabled = true;
+        return;
+      }
+      const initSet = new Set(
+        Array.isArray(chorusExportCtx.enabledIds) && chorusExportCtx.enabledIds.length
+          ? chorusExportCtx.enabledIds
+          : allTracks.map(tr => tr.id)
+      );
+
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = 'ev-ch-btn';
+      allBtn.dataset.evCq = '__all__';
+      allBtn.textContent = '全部合奏';
+      allBtn.onclick = () => {
+        chorusChecksEl.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = true; });
+        syncChorusExportSelectionUI();
+      };
+      chorusQuickEl.append(allBtn);
+
+      allTracks.forEach(tr => {
+        if (!tr.isAccompaniment) {
+          const soloBtn = document.createElement('button');
+          soloBtn.type = 'button';
+          soloBtn.className = 'ev-ch-btn';
+          soloBtn.dataset.evCq = tr.id;
+          soloBtn.textContent = `${cleanChorusPartName(tr.label)}独奏`;
+          soloBtn.onclick = () => {
+            chorusChecksEl.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+              cb.checked = cb.value === tr.id;
+            });
+            syncChorusExportSelectionUI();
+          };
+          chorusQuickEl.append(soloBtn);
+        }
+
+        const lbl = document.createElement('label');
+        lbl.className = 'ev-ch-check' + (tr.isAccompaniment ? ' is-acc' : '');
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.name = 'evChorusPart';
+        cb.value = tr.id;
+        cb.checked = initSet.has(tr.id);
+        cb.onchange = syncChorusExportSelectionUI;
+        const sp = document.createElement('span');
+        sp.textContent = tr.isAccompaniment ? `🎹 ${tr.label}` : tr.label;
+        lbl.append(cb, sp);
+        chorusChecksEl.append(lbl);
+      });
+
+      syncChorusExportSelectionUI();
     }
 
     function getTrackUrls() {
@@ -1020,6 +1148,71 @@
       }
     }
 
+    // 合唱多声部离线混音（与控制台相同的 1/sqrt(N) 均衡 + DynamicsCompressorNode 防爆音）
+    async function buildChorusMixedAudio(selectedTracks) {
+      const SR = 48000;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const tmpCtx = new AudioCtx({ sampleRate: SR });
+      try {
+        const decoded = [];
+        for (let i = 0; i < selectedTracks.length; i++) {
+          if (exportCancelled) throw new Error('CANCELLED');
+          const tr = selectedTracks[i];
+          setProgress(4 + Math.round((i / selectedTracks.length) * 8), `正在解码「${tr.label}」(${i + 1}/${selectedTracks.length})…`);
+          const r = await fetch(tr.url, { mode: 'cors' });
+          if (!r.ok) throw new Error(`声部「${tr.label}」下载失败 (${r.status})`);
+          const ab = await r.arrayBuffer();
+          const buf = await tmpCtx.decodeAudioData(ab);
+          decoded.push({ tr, buf });
+        }
+        if (exportCancelled) throw new Error('CANCELLED');
+
+        const totalSec = decoded.reduce((m, item) => Math.max(m, item.buf.duration || 0), 0);
+        if (!totalSec || !Number.isFinite(totalSec)) throw new Error('所选声部音轨时长无效');
+
+        setProgress(13, `正在离线均衡混音（${decoded.length} 轨防爆音处理）…`);
+        const frameCount = Math.ceil(totalSec * SR);
+        const off = new OfflineAudioContext(2, frameCount, SR);
+
+        const compressor = off.createDynamicsCompressor();
+        compressor.threshold.value = -10;
+        compressor.knee.value = 16;
+        compressor.ratio.value = 6;
+        compressor.attack.value = 0.003;
+        compressor.release.value = 0.14;
+
+        const masterGain = off.createGain();
+        masterGain.gain.value = 0.92;
+        compressor.connect(masterGain);
+        masterGain.connect(off.destination);
+
+        const activeCount = decoded.length;
+        const hasVocal = decoded.some(d => !d.tr.isAccompaniment);
+        const baseGain = activeCount <= 1 ? 0.95 : Math.min(0.82, 0.96 / Math.sqrt(activeCount));
+
+        for (const { tr, buf } of decoded) {
+          const s = off.createBufferSource();
+          const g = off.createGain();
+          g.gain.value = (tr.isAccompaniment && hasVocal && activeCount > 1) ? baseGain * 0.85 : baseGain;
+          s.buffer = buf;
+          s.connect(g).connect(compressor);
+          s.start(0);
+        }
+
+        const rendered = await off.startRendering();
+        for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+          const data = rendered.getChannelData(ch);
+          for (let i = 0; i < data.length; i++) {
+            if (data[i] > 0.98) data[i] = 0.98;
+            else if (data[i] < -0.98) data[i] = -0.98;
+          }
+        }
+        return rendered;
+      } finally {
+        tmpCtx.close().catch(() => {});
+      }
+    }
+
     function syncWatermarkUI() {
       const isTeacher = window.IS_TEACHER_MODE === true;
       const wmOn = eq('[data-ev-wm-on]');
@@ -1035,8 +1228,9 @@
     }
     syncWatermarkUI();
 
-    function createScoreRenderer(imgs, totalDuration, withWatermark, cursorMode, annOpts) {
+    function createScoreRenderer(imgs, totalDuration, withWatermark, cursorMode, annOpts, overrideGrid) {
       const useWatermark = window.IS_TEACHER_MODE === true ? !!withWatermark : true;
+      const gridToUse = overrideGrid || (typeof activeGrid !== 'undefined' ? activeGrid : null);
       const W = 1920, H = 1080;
       const canvas = document.createElement('canvas');
       canvas.width = W;
@@ -1046,7 +1240,7 @@
       const scoreW = 1600;
       const leftPad = Math.round((W - scoreW) / 2);
       const topPad = 44;
-      const isStitchedV1 = typeof activeGrid !== 'undefined' && activeGrid && !activeGrid.perPage;
+      const isStitchedV1 = !!(gridToUse && !gridToUse.perPage);
       const pageGap = isStitchedV1 ? 0 : 24;
 
       let cursorY = topPad;
@@ -1066,10 +1260,10 @@
       let lastRowKey = '';
 
       function getSweepBoxAt(t) {
-        if (typeof activeGrid !== 'undefined' && activeGrid && typeof GridSweepEngine !== 'undefined') {
-          const cur = GridSweepEngine.stateAt(activeGrid, t, totalDuration);
+        if (gridToUse && typeof GridSweepEngine !== 'undefined') {
+          const cur = GridSweepEngine.stateAt(gridToUse, t, totalDuration);
           if (!cur) return null;
-          if (activeGrid.perPage) {
+          if (gridToUse.perPage) {
             const pg = layout[cur.pageIndex] || layout[0];
             if (!pg) return null;
             return {
@@ -1423,16 +1617,30 @@
 
     startBtn.onclick = async () => {
       if (exporting) return;
+      const chorusMulti = isMultiPartChorus();
+      if (chorusExportCtx && chorusExportCtx.isChorus && window.IS_TEACHER_MODE !== true) return;
+
+      const selectedChorusTracks = chorusMulti ? getSelectedChorusTracks() : [];
+      if (chorusMulti && !selectedChorusTracks.length) return;
+
       const trackMode = eq('input[name="evTrack"]:checked')?.value || 'original';
       const cursorMode = eq('input[name="evCursorMode"]:checked')?.value || 'sweep';
       const includeBreath = !!eq('input[name="evIncludeBreath"]')?.checked;
       const includeNotes = !!eq('input[name="evIncludeNotes"]')?.checked;
       const selectedWatermark = (eq('input[name="evWatermark"]:checked')?.value || 'on') === 'on';
       const useWatermark = window.IS_TEACHER_MODE === true ? selectedWatermark : true;
-      const trackLabel = { original: '原唱', accompaniment: '纯伴奏', vocals: '纯人声' }[trackMode] || '原唱';
-      const cursorLabel = cursorMode === 'highlight' ? '小节点亮' : '移动扫色';
-      const wmLabel = useWatermark ? '有水印' : '无水印';
-      const filename = `${getSongTitleForFile()}-动态简谱-${trackLabel}-${cursorLabel}-${wmLabel}.mp4`;
+
+      let baseFilename = '';
+      if (chorusMulti) {
+        const partTag = getChorusPartTag(chorusExportCtx.tracks || [], selectedChorusTracks);
+        baseFilename = `${getSongTitleForFile()}_${partTag}`;
+      } else {
+        const trackLabel = { original: '原唱', accompaniment: '纯伴奏', vocals: '纯人声' }[trackMode] || '原唱';
+        const cursorLabel = cursorMode === 'highlight' ? '小节点亮' : '移动扫色';
+        const wmLabel = useWatermark ? '有水印' : '无水印';
+        baseFilename = `${getSongTitleForFile()}-动态简谱-${trackLabel}-${cursorLabel}-${wmLabel}`;
+      }
+      const filename = `${baseFilename}.mp4`;
 
       // Call native showSaveFilePicker synchronously inside user gesture
       let fileHandle = null;
@@ -1451,18 +1659,22 @@
       exportCancelled = false;
       startBtn.disabled = true;
       closeBtn.disabled = true;
-      evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"]').forEach(i => { i.disabled = true; });
+      evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"], .ev-ch-btn').forEach(i => { i.disabled = true; });
       if (typeof pause === 'function') pause();
+      if (chorusMulti && typeof chorusExportCtx.pauseChorus === 'function') chorusExportCtx.pauseChorus();
 
       try {
         setProgress(2, '正在加载谱面与合成引擎…');
         const [imgs, muxerLib] = await Promise.all([collectScoreImages(), loadMp4Muxer()]);
         if (exportCancelled) throw new Error('CANCELLED');
 
-        const audioBuffer = await buildMixedAudio(trackMode);
+        const audioBuffer = chorusMulti
+          ? await buildChorusMixedAudio(selectedChorusTracks)
+          : await buildMixedAudio(trackMode);
         if (exportCancelled) throw new Error('CANCELLED');
 
-        const renderer = createScoreRenderer(imgs, audioBuffer.duration, useWatermark, cursorMode, { includeBreath, includeNotes });
+        const overrideGrid = chorusMulti ? chorusExportCtx.grid : null;
+        const renderer = createScoreRenderer(imgs, audioBuffer.duration, useWatermark, cursorMode, { includeBreath, includeNotes }, overrideGrid);
         let blob = null;
         if (typeof VideoEncoder === 'function' && typeof AudioEncoder === 'function' && muxerLib) {
           try {
@@ -1477,10 +1689,13 @@
         }
 
         if (exportCancelled) throw new Error('CANCELLED');
+        const outName = (!fileHandle && blob && /webm/i.test(blob.type || ''))
+          ? `${baseFilename}.webm`
+          : filename;
         setProgress(99, '正在写入本地文件…');
-        await saveBlob(blob, fileHandle, filename);
-        setProgress(100, `导出完成！文件：${filename}`);
-        if (typeof status === 'function') status(`高清视频导出完成：${filename}`);
+        await saveBlob(blob, fileHandle, outName);
+        setProgress(100, `导出完成！文件：${outName}`);
+        if (typeof status === 'function') status(`高清视频导出完成：${outName}`);
       } catch (e) {
         if (e && e.message === 'CANCELLED') {
           setProgress(0, '已取消导出');
@@ -1490,8 +1705,9 @@
       } finally {
         exporting = false;
         closeBtn.disabled = false;
-        evDialog.querySelectorAll('input[type="checkbox"]').forEach(i => { i.disabled = false; });
-        detectTracks().catch(() => {});
+        evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"], .ev-ch-btn').forEach(i => { i.disabled = false; });
+        if (chorusMulti) syncChorusExportSelectionUI();
+        else detectTracks().catch(() => {});
       }
     };
 
@@ -1509,6 +1725,9 @@
     });
 
     exportBtn.onclick = () => {
+      chorusExportCtx = typeof window.tjGetChorusExportContext === 'function' ? window.tjGetChorusExportContext() : null;
+      if (chorusExportCtx && chorusExportCtx.isChorus && window.IS_TEACHER_MODE !== true) return;
+
       syncWatermarkUI();
       progWrap.hidden = true;
       progFill.style.width = '0%';
@@ -1525,8 +1744,14 @@
       const nCb = eq('input[name="evIncludeNotes"]');
       if (bCb) bCb.checked = breathCount > 0;
       if (nCb) nCb.checked = noteCount > 0;
+
+      const chorusMulti = isMultiPartChorus();
+      if (soloGroup) soloGroup.hidden = chorusMulti;
+      if (chorusGroup) chorusGroup.hidden = !chorusMulti;
+
       evDialog.showModal();
-      detectTracks();
+      if (chorusMulti) setupChorusTrackPicker();
+      else detectTracks();
     };
   }
 })();
