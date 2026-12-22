@@ -4,6 +4,11 @@
   const LS_ENABLED = 'tj_clicker_enabled';
   const LS_NAV_MODE = 'tj_clicker_nav_mode';
   const LS_BINDINGS = 'tj_clicker_bindings';
+  const LS_FS_ZOOM = 'tj_clicker_fs_zoom';
+
+  const ZOOM_MIN = 0.7;
+  const ZOOM_MAX = 1.8;
+  const ZOOM_STEP = 0.1;
 
   const DEFAULT_BINDINGS = {
     playPause: ['Tab'],
@@ -27,8 +32,11 @@
   let enabled = readBool(LS_ENABLED, true);
   let navMode = localStorage.getItem(LS_NAV_MODE) === 'scroll' ? 'scroll' : 'measure';
   let bindings = loadBindings();
+  let fsZoomSaved = loadFsZoom();
+  let normalZoomBeforeBig = 1.0;
 
   let tabTimer = null;
+  let hyperlinkTapCount = 0;
   let toastTimer = null;
 
   let isBigScreen = false;
@@ -39,6 +47,13 @@
   let songSelectIdx = -1;
   let songSelectButtons = [];
   let sidebarWasCollapsedBeforeSelect = false;
+
+  let inZoomMode = false;
+  let zoomModeTimer = null;
+
+  let fsZoomBarEl = null;
+  let fsZoomPctEl = null;
+  let fsBarFadeTimer = null;
 
   let panelOpen = false;
   let testingMode = false;
@@ -56,6 +71,27 @@
 
   function saveBool(key, val) {
     try { localStorage.setItem(key, val ? '1' : '0'); } catch {}
+  }
+
+  function clampZoom(z) {
+    const n = Number(z);
+    if (!Number.isFinite(n)) return 1.0;
+    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(n * 10) / 10));
+  }
+
+  function loadFsZoom() {
+    try {
+      const raw = localStorage.getItem(LS_FS_ZOOM);
+      return raw ? clampZoom(parseFloat(raw)) : 1.0;
+    } catch {
+      return 1.0;
+    }
+  }
+
+  function saveFsZoom(z) {
+    fsZoomSaved = clampZoom(z);
+    try { localStorage.setItem(LS_FS_ZOOM, String(fsZoomSaved)); } catch {}
+    refreshPanelZoomUI();
   }
 
   function loadBindings() {
@@ -98,7 +134,6 @@
     const list = bindings[action] || [];
     const token = keyTokenFromEvent(e);
     if (list.includes(token)) return true;
-    // Allow matching plain key if shift+key isn't explicitly listed (except Shift+F5)
     if (e.key && list.includes(e.key)) return true;
     return false;
   }
@@ -111,12 +146,12 @@
     style.textContent = `
       .tj-clicker-wrap { position: relative; display: inline-flex; align-items: center; }
       @media (max-width: 768px) {
-        .tj-clicker-wrap { display: none !important; }
+        .tj-clicker-wrap, .tj-fs-zoom-bar { display: none !important; }
       }
       .tj-clicker-btn.is-off { opacity: 0.6; }
       .tj-clicker-panel {
         position: absolute; top: calc(100% + 8px); right: 0; z-index: 1200;
-        width: 330px; max-width: calc(100vw - 24px);
+        width: 336px; max-width: calc(100vw - 24px);
         background: #fff; color: #1e293b; border: 1px solid #cbd5e1;
         border-radius: 12px; box-shadow: 0 14px 36px rgba(15, 23, 42, 0.18);
         padding: 14px; font-size: 13px; line-height: 1.5;
@@ -134,6 +169,12 @@
       .tj-clicker-row select {
         font-size: 12px; padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 6px;
         background: #f8fafc; color: #0f172a; max-width: 180px;
+      }
+      .tj-clicker-zoom-ctrl {
+        display: inline-flex; align-items: center; gap: 4px;
+      }
+      .tj-clicker-zoom-val {
+        min-width: 44px; text-align: center; font-weight: 700; color: #0f172a; font-size: 12px;
       }
       .tj-clicker-test {
         margin-top: 10px; padding: 10px; border-radius: 8px;
@@ -183,6 +224,28 @@
         background: #fef3c7 !important;
         color: #92400e !important;
       }
+      .tj-fs-zoom-bar {
+        position: fixed; right: 20px; bottom: 84px; z-index: 9500;
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 6px 10px; border-radius: 999px;
+        background: rgba(15, 23, 42, 0.78); color: #fff;
+        backdrop-filter: blur(6px);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+        font-size: 13px; font-weight: 600;
+        transition: opacity 0.25s ease;
+        opacity: 1;
+      }
+      .tj-fs-zoom-bar[hidden] { display: none !important; }
+      .tj-fs-zoom-bar.is-faded { opacity: 0.25; }
+      .tj-fs-zoom-bar:hover, .tj-fs-zoom-bar:focus-within { opacity: 1 !important; }
+      .tj-fs-zoom-bar button {
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        background: rgba(255, 255, 255, 0.12); color: #fff;
+        border-radius: 999px; padding: 3px 10px; font-size: 13px; font-weight: 700;
+        cursor: pointer; line-height: 1.3;
+      }
+      .tj-fs-zoom-bar button:hover { background: rgba(255, 255, 255, 0.26); }
+      .tj-fs-zoom-pct { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
     `;
     document.head.append(style);
   }
@@ -207,10 +270,111 @@
     el.hidden = false;
     if (durationMs > 0) {
       toastTimer = setTimeout(() => {
-        if (!inSongSelect) el.hidden = true;
+        if (!inSongSelect && !inZoomMode) el.hidden = true;
       }, durationMs);
     }
   }
+
+  // ---------- Unified Score Zoom Helpers ----------
+  function isInBigScreen() {
+    return isBigScreen || !!document.fullscreenElement;
+  }
+
+  function getCurrentScoreZoom() {
+    if (window.tjMainScoreZoom && typeof window.tjMainScoreZoom.get === 'function') {
+      return window.tjMainScoreZoom.get();
+    }
+    return 1.0;
+  }
+
+  function applyScoreZoom(targetZoom, persistIfFullscreen = true) {
+    const z = clampZoom(targetZoom);
+    if (window.tjMainScoreZoom) {
+      if (z === 1.0) window.tjMainScoreZoom.reset();
+      else window.tjMainScoreZoom.set(z);
+    }
+    if (persistIfFullscreen && isInBigScreen()) {
+      saveFsZoom(z);
+    }
+    updateFsZoomBar();
+    return z;
+  }
+
+  function stepScoreZoom(delta) {
+    const next = clampZoom(getCurrentScoreZoom() + delta);
+    applyScoreZoom(next, true);
+    showToast(`🔍 ${Math.round(next * 100)}%`);
+    return next;
+  }
+
+  function resetScoreZoom() {
+    applyScoreZoom(1.0, true);
+    showToast('🔍 100%（适配宽度）');
+  }
+
+  // ---------- Floating Fullscreen Zoom Bar ----------
+  function resetFsBarFade() {
+    if (!fsZoomBarEl) return;
+    fsZoomBarEl.classList.remove('is-faded');
+    clearTimeout(fsBarFadeTimer);
+    if (!fsZoomBarEl.hidden) {
+      fsBarFadeTimer = setTimeout(() => {
+        if (fsZoomBarEl && !fsZoomBarEl.hidden) {
+          fsZoomBarEl.classList.add('is-faded');
+        }
+      }, 3000);
+    }
+  }
+
+  function ensureFsZoomBar() {
+    if (fsZoomBarEl) return fsZoomBarEl;
+    fsZoomBarEl = document.createElement('div');
+    fsZoomBarEl.className = 'tj-fs-zoom-bar';
+    fsZoomBarEl.hidden = true;
+    fsZoomBarEl.setAttribute('role', 'region');
+    fsZoomBarEl.setAttribute('aria-label', '全屏谱面缩放');
+    fsZoomBarEl.innerHTML = `
+      <button type="button" data-fs-zoom="out" title="缩小谱面 (-)">−</button>
+      <span class="tj-fs-zoom-pct" data-fs-zoom-pct>100%</span>
+      <button type="button" data-fs-zoom="in" title="放大谱面 (+)">＋</button>
+      <button type="button" data-fs-zoom="reset" title="重置为 100% (0)">重置</button>
+    `;
+    fsZoomPctEl = fsZoomBarEl.querySelector('[data-fs-zoom-pct]');
+
+    fsZoomBarEl.querySelector('[data-fs-zoom="out"]').onclick = () => {
+      stepScoreZoom(-ZOOM_STEP);
+      resetFsBarFade();
+    };
+    fsZoomBarEl.querySelector('[data-fs-zoom="in"]').onclick = () => {
+      stepScoreZoom(ZOOM_STEP);
+      resetFsBarFade();
+    };
+    fsZoomBarEl.querySelector('[data-fs-zoom="reset"]').onclick = () => {
+      resetScoreZoom();
+      resetFsBarFade();
+    };
+    fsZoomBarEl.addEventListener('pointerenter', resetFsBarFade);
+    fsZoomBarEl.addEventListener('pointermove', resetFsBarFade);
+    document.body.append(fsZoomBarEl);
+    return fsZoomBarEl;
+  }
+
+  function updateFsZoomBar() {
+    const bar = ensureFsZoomBar();
+    const show = isInBigScreen() && window.innerWidth > 768;
+    bar.hidden = !show;
+    if (fsZoomPctEl) {
+      fsZoomPctEl.textContent = `${Math.round(getCurrentScoreZoom() * 100)}%`;
+    }
+    if (show) resetFsBarFade();
+    else clearTimeout(fsBarFadeTimer);
+  }
+
+  window.addEventListener('tj-score-zoom-change', () => {
+    if (fsZoomPctEl) {
+      fsZoomPctEl.textContent = `${Math.round(getCurrentScoreZoom() * 100)}%`;
+    }
+  });
 
   // ---------- Conflict Guard ----------
   function isInputFocused() {
@@ -305,7 +469,6 @@
       return;
     }
 
-    // 1. Chorus multi_part mode: navigate via .note buttons in #scores
     if (isChorusMode()) {
       const noteBtns = Array.from(document.querySelectorAll('#scores .page .notes .note'));
       if (!noteBtns.length) {
@@ -342,7 +505,6 @@
       return;
     }
 
-    // 2. Single-voice mode with activeGrid
     if (typeof activeGrid !== 'undefined' && activeGrid && Array.isArray(activeGrid.timeline) && activeGrid.timeline.length) {
       const tl = activeGrid.timeline;
       const curT = (typeof audios !== 'undefined' && audios[0]) ? (audios[0].currentTime || 0) : 0;
@@ -377,7 +539,6 @@
       return;
     }
 
-    // 3. Single-voice mode with activeTimeline barlines
     if (typeof activeTimeline !== 'undefined' && activeTimeline && Array.isArray(activeTimeline.timed)) {
       const bars = activeTimeline.timed.filter(a => a.type === 'barline');
       if (bars.length) {
@@ -398,30 +559,38 @@
       }
     }
 
-    // 4. Fallback: no measure data -> smooth half-screen scroll
     scrollScoreHalfScreen(dir);
+  }
+
+  function exitBigScreenCleanup() {
+    if (inZoomMode) exitZoomMode(false);
+    if (!sidebarWasCollapsedBeforeBig && document.body.classList.contains('desktop-sidebar-collapsed')) {
+      document.getElementById('sidebarExpandBtn')?.click();
+    }
+    isBigScreen = false;
+    setTimeout(() => {
+      applyScoreZoom(normalZoomBeforeBig, false);
+      updateFsZoomBar();
+    }, 260);
+    updateFsZoomBar();
   }
 
   function doToggleBigScreen(fromEscapeEvent) {
     const collapseBtn = document.getElementById('sidebarCollapseBtn');
-    const expandBtn = document.getElementById('sidebarExpandBtn');
     const currentlyFull = !!document.fullscreenElement;
 
     if (isBigScreen || currentlyFull) {
       if (currentlyFull && !fromEscapeEvent && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
-      if (!sidebarWasCollapsedBeforeBig && document.body.classList.contains('desktop-sidebar-collapsed')) {
-        expandBtn?.click();
-      }
-      isBigScreen = false;
+      exitBigScreenCleanup();
       showToast('🗗 已退出大屏模式');
       return;
     }
 
-    // If Escape was pressed while NOT in big screen, don't enter big screen
     if (fromEscapeEvent) return;
 
+    normalZoomBeforeBig = getCurrentScoreZoom();
     sidebarWasCollapsedBeforeBig = document.body.classList.contains('desktop-sidebar-collapsed');
     if (!sidebarWasCollapsedBeforeBig) {
       collapseBtn?.click();
@@ -430,16 +599,21 @@
     if (document.documentElement.requestFullscreen) {
       document.documentElement.requestFullscreen().catch(() => {});
     }
-    showToast('⛶ 已进入大屏模式');
+    const targetFsZoom = loadFsZoom();
+    applyScoreZoom(targetFsZoom, false);
+    setTimeout(() => {
+      if (isInBigScreen()) applyScoreZoom(targetFsZoom, false);
+    }, 260);
+    updateFsZoomBar();
+    showToast(`⛶ 已进入大屏模式 · ${Math.round(targetFsZoom * 100)}%`);
   }
 
   document.addEventListener('fullscreenchange', () => {
     if (isBigScreen && !document.fullscreenElement) {
-      if (!sidebarWasCollapsedBeforeBig && document.body.classList.contains('desktop-sidebar-collapsed')) {
-        document.getElementById('sidebarExpandBtn')?.click();
-      }
-      isBigScreen = false;
+      exitBigScreenCleanup();
       showToast('🗗 已退出大屏模式');
+    } else {
+      updateFsZoomBar();
     }
   });
 
@@ -463,6 +637,28 @@
     vocalBtn.click();
     const isOn = vocalBtn.classList.contains('is-active');
     showToast(isOn ? '🎤 导唱已开启' : '🎹 纯伴奏模式');
+  }
+
+  // ---------- Zoom Mode (Clicker 3-tap in Fullscreen) ----------
+  function resetZoomModeTimeout() {
+    clearTimeout(zoomModeTimer);
+    zoomModeTimer = setTimeout(() => {
+      if (inZoomMode) exitZoomMode(true, true);
+    }, 5000);
+  }
+
+  function enterZoomMode() {
+    inZoomMode = true;
+    showToast('🔍 缩放模式：按上键放大，按下键缩小，按 □ 确认退出', 0);
+    resetZoomModeTimeout();
+  }
+
+  function exitZoomMode(showNotice = true, isTimeout = false) {
+    clearTimeout(zoomModeTimer);
+    inZoomMode = false;
+    if (showNotice) {
+      showToast(isTimeout ? '⏱ 缩放模式已自动退出' : '✅ 已退出缩放模式', 1200);
+    }
   }
 
   // ---------- Song Select Mode ----------
@@ -550,6 +746,31 @@
       return;
     }
 
+    // Fullscreen keyboard shortcuts: + / = / - / _ / 0 (even if clicker toggle is off)
+    if (isInBigScreen() && !isBlockedByUI() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        e.stopPropagation();
+        stepScoreZoom(ZOOM_STEP);
+        resetFsBarFade();
+        return;
+      }
+      if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        e.stopPropagation();
+        stepScoreZoom(-ZOOM_STEP);
+        resetFsBarFade();
+        return;
+      }
+      if (e.key === '0') {
+        e.preventDefault();
+        e.stopPropagation();
+        resetScoreZoom();
+        resetFsBarFade();
+        return;
+      }
+    }
+
     if (!enabled || isBlockedByUI()) return;
 
     const isPlayPauseKey = matchesBinding('playPause', e);
@@ -566,18 +787,45 @@
     e.preventDefault();
     e.stopPropagation();
 
-    // Ignore auto-repeat for discrete actions
     if (e.repeat && (isPlayPauseKey || isSongSelectKey || isBigScreenKey || isTogglePartKey)) {
       return;
     }
 
-    // 1. Song Select Mode active
+    // 1. Fullscreen Zoom Mode active
+    if (inZoomMode) {
+      if (isPrevKey) {
+        stepScoreZoom(ZOOM_STEP);
+        resetZoomModeTimeout();
+        return;
+      }
+      if (isNextKey) {
+        stepScoreZoom(-ZOOM_STEP);
+        resetZoomModeTimeout();
+        return;
+      }
+      if (isPlayPauseKey || isSongSelectKey) {
+        clearTimeout(tabTimer);
+        tabTimer = null;
+        hyperlinkTapCount = 0;
+        exitZoomMode(true);
+        return;
+      }
+      if (isBigScreenKey) {
+        exitZoomMode(false);
+        doToggleBigScreen(e.key === 'Escape');
+        return;
+      }
+      return;
+    }
+
+    // 2. Song Select Mode active
     if (inSongSelect) {
       if (isPrevKey) { moveSongSelect(-1); return; }
       if (isNextKey) { moveSongSelect(1); return; }
       if (isSongSelectKey) {
         clearTimeout(tabTimer);
         tabTimer = null;
+        hyperlinkTapCount = 0;
         exitSongSelect(false);
         return;
       }
@@ -585,10 +833,12 @@
         if (tabTimer) {
           clearTimeout(tabTimer);
           tabTimer = null;
+          hyperlinkTapCount = 0;
           exitSongSelect(false);
         } else {
           tabTimer = setTimeout(() => {
             tabTimer = null;
+            hyperlinkTapCount = 0;
             if (inSongSelect) exitSongSelect(true);
           }, 350);
         }
@@ -597,15 +847,35 @@
       return;
     }
 
-    // 2. Normal Classroom Mode
-    if (isSongSelectKey) {
-      clearTimeout(tabTimer);
-      tabTimer = null;
-      enterSongSelect();
-      return;
-    }
+    // 3. Normal Classroom Mode (with 3-tap hyperlink -> Zoom Mode in Big Screen / Fullscreen)
+    if (isPlayPauseKey || isSongSelectKey) {
+      if (isInBigScreen()) {
+        hyperlinkTapCount += isSongSelectKey ? 2 : 1;
+        clearTimeout(tabTimer);
+        if (hyperlinkTapCount >= 3) {
+          tabTimer = null;
+          hyperlinkTapCount = 0;
+          enterZoomMode();
+          return;
+        }
+        tabTimer = setTimeout(() => {
+          const count = hyperlinkTapCount;
+          tabTimer = null;
+          hyperlinkTapCount = 0;
+          if (count >= 2) enterSongSelect();
+          else if (count === 1) doPlayPause();
+        }, 380);
+        return;
+      }
 
-    if (isPlayPauseKey) {
+      // Non-fullscreen: original instant Enter / 350ms double-Tab
+      if (isSongSelectKey) {
+        clearTimeout(tabTimer);
+        tabTimer = null;
+        hyperlinkTapCount = 0;
+        enterSongSelect();
+        return;
+      }
       if (tabTimer) {
         clearTimeout(tabTimer);
         tabTimer = null;
@@ -630,12 +900,19 @@
   let panelEl = null;
   let readoutEl = null;
   let testBtn = null;
+  let panelFsZoomValEl = null;
 
   function updateTestReadout(e) {
     if (!readoutEl) return;
     const token = keyTokenFromEvent(e);
     readoutEl.textContent = `收到键值: key="${e.key}" | code="${e.code}" → 绑定标识: ${token}`;
     panelEl?.querySelectorAll('[data-bind-action]').forEach(b => { b.disabled = false; });
+  }
+
+  function refreshPanelZoomUI() {
+    if (panelFsZoomValEl) {
+      panelFsZoomValEl.textContent = `${Math.round(fsZoomSaved * 100)}%`;
+    }
   }
 
   function refreshPanelUI() {
@@ -646,6 +923,7 @@
     if (chk) chk.checked = enabled;
     const sel = panelEl.querySelector('#tjClickerNavModeSel');
     if (sel) sel.value = navMode;
+    refreshPanelZoomUI();
     panelEl.querySelectorAll('[data-bind-action]').forEach(btn => {
       const act = btn.dataset.bindAction;
       const keys = (bindings[act] || []).join(' / ');
@@ -688,6 +966,15 @@
           <option value="scroll">纯上下滚谱</option>
         </select>
       </div>
+      <div class="tj-clicker-row">
+        <label>全屏默认缩放</label>
+        <div class="tj-clicker-zoom-ctrl">
+          <button type="button" class="tj-clicker-mini-btn" data-fs-default="out">−</button>
+          <span class="tj-clicker-zoom-val" data-fs-default-val>100%</span>
+          <button type="button" class="tj-clicker-mini-btn" data-fs-default="in">＋</button>
+          <button type="button" class="tj-clicker-mini-btn" data-fs-default="reset">100%</button>
+        </div>
+      </div>
       <div class="tj-clicker-test">
         <div class="tj-clicker-test-head">
           <strong>按键实测与一键校准</strong>
@@ -711,6 +998,7 @@
 
     readoutEl = panelEl.querySelector('[data-clicker-readout]');
     testBtn = panelEl.querySelector('[data-clicker-test-btn]');
+    panelFsZoomValEl = panelEl.querySelector('[data-fs-default-val]');
 
     toolbarBtn.onclick = e => {
       e.stopPropagation();
@@ -744,6 +1032,18 @@
       try { localStorage.setItem(LS_NAV_MODE, navMode); } catch {}
       showToast(navMode === 'scroll' ? '📜 上下键：纯滚谱模式' : '🎼 上下键：跳小节模式');
     };
+
+    panelEl.querySelectorAll('[data-fs-default]').forEach(btn => {
+      btn.onclick = () => {
+        const op = btn.dataset.fsDefault;
+        const next = op === 'reset' ? 1.0 : clampZoom(fsZoomSaved + (op === 'in' ? ZOOM_STEP : -ZOOM_STEP));
+        saveFsZoom(next);
+        if (isInBigScreen()) {
+          applyScoreZoom(next, false);
+        }
+        showToast(`🔍 全屏默认缩放：${Math.round(next * 100)}%`);
+      };
+    });
 
     testBtn.onclick = () => {
       testingMode = !testingMode;
@@ -799,8 +1099,9 @@
 
   injectStyles();
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', buildToolbarUI);
+    document.addEventListener('DOMContentLoaded', () => { buildToolbarUI(); ensureFsZoomBar(); });
   } else {
     buildToolbarUI();
+    ensureFsZoomBar();
   }
 })();
