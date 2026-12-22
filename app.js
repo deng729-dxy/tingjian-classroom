@@ -378,7 +378,7 @@ if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,g
   if(!scoreBaseW||oldZoom===1||scoreZoom===1)scoreBaseW=Math.min(920,avail);
   const targetW=Math.round(scoreBaseW*scoreZoom);
 
-  const pages=Array.from(scoresEl.querySelectorAll(':scope > .page'));
+  const pages=Array.from(scoresEl.querySelectorAll(':scope > .page, :scope > .grid-score-stage'));
   if(!pages.length)return;
 
   let anchorPage=null,relX=0.5,relY=0.5;
@@ -403,7 +403,14 @@ if(/[?&]debug=1/.test(location.search))window.__tjAudio={audios,getCtx:()=>ctx,g
    scoresEl.scrollLeft+=(rAfter.left+relX*rAfter.width)-pivotClientX;
    scoresEl.scrollTop+=(rAfter.top+relY*rAfter.height)-pivotClientY;
   }
+  window.dispatchEvent(new CustomEvent('tj-score-zoom-change',{detail:{zoom:scoreZoom}}));
  }
+
+ window.tjMainScoreZoom={
+  get:()=>scoreZoom,
+  set:(z,px,py)=>applyMainScoreZoom(z,px,py),
+  reset:()=>{scoreBaseW=Math.min(920,Math.max(260,scoresEl.clientWidth-48));applyMainScoreZoom(1);}
+ };
 
  scoresEl.addEventListener('wheel',e=>{
   if(window.innerWidth<=768||hasOpenDialog())return;
