@@ -178,7 +178,7 @@ managementBar.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
      const d=await r.json();if(!r.ok)throw Error(d.error||'改名失败');
      renameDialog.close();
      if(typeof window.tjOnChorusRenamed==='function')await window.tjOnChorusRenamed(d.song);
-     status(`合唱曲目《${d.song.title}》已改名，公开课堂正在自动更新。`);
+     status(`合唱曲目《${d.song.title}》已改名，已标记待同步。`);
     }catch(err){msg.textContent=err.message;save.disabled=cancel.disabled=false;}
    };
    renameDialog.append(form);renameDialog.showModal();
@@ -202,7 +202,7 @@ managementBar.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
      if(typeof window.tjRefreshChorusCatalog==='function')await window.tjRefreshChorusCatalog();
      resetTracks();selectedSong=null;initialSongLoaded=false;
      await refreshLibrary();
-     status(`合唱曲目《${activeChorus.title}》已移入回收区，公开课堂正在自动更新。`);
+     status(`合唱曲目《${activeChorus.title}》已移入回收区，请点击「公网同步」更新公开课堂。`);
     }catch(err){msg.textContent=err.message;confirmBtn.disabled=cancel.disabled=false;}
    };
    renameDialog.append(h2,hint,msg,confirmBtn,cancel);renameDialog.showModal();
@@ -214,7 +214,7 @@ managementBar.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
 managementBar.querySelector('[data-action="cancel"]').onclick=()=>{managementMode='';selection.clear();renderManagement()};
 managementBar.querySelector('[data-action="all"]').onclick=()=>{const songs=manageableSongs().filter(canManage);if(songs.every(s=>selection.has(s.id)))selection.clear();else songs.forEach(s=>selection.add(s.id));renderManagement()};
 const renameDialog=document.createElement('dialog');renameDialog.className='import-dialog batch-rename-dialog';document.body.append(renameDialog);
-async function batchManage(action,items){if(!IS_TEACHER_MODE)return false;managementBusy=true;renderManagement();try{const response=await fetch('/api/admin/songs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,items})});const data=await response.json();if(!response.ok)throw Error(data.error);if(action==='delete'&&items.some(item=>item.id===selectedSong?.id)){resetTracks();selectedSong=null;initialSongLoaded=false}if(action==='rename'){const renamed=items.find(item=>item.id===selectedSong?.id);if(renamed){selectedSong.title=renamed.title.trim();document.querySelector('header h1').textContent=selectedSong.title;}}renameDialog.close();managementMode='';selection.clear();await refreshLibrary();status(action==='delete'?'所选曲目已移入回收区，公开课堂正在自动更新。':'编号文字与曲名已保存，公开课堂正在自动更新。原谱印刷标题保留。');return true}catch(error){status(error.message);const message=renameDialog.querySelector('[role="alert"]');if(message)message.textContent=error.message;return false}finally{managementBusy=false;renderManagement()}}
+async function batchManage(action,items){if(!IS_TEACHER_MODE)return false;managementBusy=true;renderManagement();try{const response=await fetch('/api/admin/songs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,items})});const data=await response.json();if(!response.ok)throw Error(data.error);if(action==='delete'&&items.some(item=>item.id===selectedSong?.id)){resetTracks();selectedSong=null;initialSongLoaded=false}if(action==='rename'){const renamed=items.find(item=>item.id===selectedSong?.id);if(renamed){selectedSong.title=renamed.title.trim();document.querySelector('header h1').textContent=selectedSong.title;}}renameDialog.close();managementMode='';selection.clear();await refreshLibrary();status(action==='delete'?'所选曲目已移入回收区，请点击「公网同步」更新公开课堂。':'编号文字与曲名已保存，请点击「公网同步」发布到公开课堂。原谱印刷标题保留。');return true}catch(error){status(error.message);const message=renameDialog.querySelector('[role="alert"]');if(message)message.textContent=error.message;return false}finally{managementBusy=false;renderManagement()}}
 managementBar.querySelector('[data-action="apply"]').onclick=()=>{const songs=manageableSongs().filter(s=>selection.has(s.id));if(!songs.length)return;if(managementMode==='manual'){if(songs.length===1)openManualEditor(songs[0]);return}if(managementMode==='replace'){if(songs.length===1)openMaterials(songs[0]);return}if(managementMode==='delete'){renameDialog.replaceChildren();const heading=document.createElement('h2');heading.textContent=`删除 ${songs.length} 首曲目？`;const hint=document.createElement('p');hint.textContent='确认后移入回收区，并自动更新公开课堂；以后可以恢复。';const list=document.createElement('ul');songs.forEach(song=>{const item=document.createElement('li');item.textContent=song.title;list.append(item)});const message=document.createElement('p');message.setAttribute('role','alert');const confirmDelete=document.createElement('button');confirmDelete.textContent='确认移入回收区';const cancel=document.createElement('button');cancel.textContent='取消';cancel.onclick=()=>renameDialog.close();confirmDelete.onclick=async()=>{confirmDelete.disabled=cancel.disabled=true;if(songs.some(s=>s.id===selectedSong?.id)){pause();$('reference').pause()}await batchManage('delete',songs.map(s=>({id:s.id})));confirmDelete.disabled=cancel.disabled=false};renameDialog.append(heading,hint,list,message,confirmDelete,cancel);renameDialog.showModal();return}renameDialog.replaceChildren();const form=document.createElement('form');const title=document.createElement('h2');title.textContent=`改名 · ${songs.length} 首`;form.append(title);const fields=songs.map(song=>{const field=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent=song.title;field.append(legend);const inputs={id:song.id};for(const [key,label,value,max] of [['displayLabel','编号文字（可清空，如“曲目 2”）',song.displayLabel,40],['title','曲目名称',song.title,100]]){const row=document.createElement('label'),input=document.createElement('input');row.textContent=label;input.type='text';input.maxLength=max;input.value=value||'';input.required=key==='title';row.append(input);field.append(row);inputs[key]=input}form.append(field);return inputs});const message=document.createElement('p');message.setAttribute('role','alert');const save=document.createElement('button');save.type='submit';save.textContent='保存全部';const cancel=document.createElement('button');cancel.type='button';cancel.textContent='取消';cancel.onclick=()=>renameDialog.close();form.append(message,save,cancel);form.onsubmit=async e=>{e.preventDefault();save.disabled=cancel.disabled=true;await batchManage('rename',fields.map(f=>({id:f.id,title:f.title.value,displayLabel:f.displayLabel.value})));save.disabled=cancel.disabled=false};renameDialog.append(form);renameDialog.showModal();};
 renameDialog.addEventListener('cancel',e=>{if(managementBusy)e.preventDefault()});
 let lastLibrarySignature='';
@@ -595,7 +595,72 @@ async function readManualForSong(song){
 function renderManualFallback(song){if(selectedSong?.id!==song.id)return;scoreMode=true;events=[];$('scores').dataset.mode='manual_only';$('scores').replaceChildren();const message=document.createElement('p');message.className='notice teacher-only';message.textContent='自动定位暂不可用；人工片段按教师记录播放，未录制的时段不显示指示条。';if(ownerAccess)$('scores').append(message);const pages=activeManual.pages||[...new Set(activeManual.tracks.map(t=>t.page))].sort((a,b)=>a-b).map(p=>'page-'+p+'.jpg');pages.forEach((name,i)=>{const page=document.createElement('div');page.className='page';page.dataset.page=i+1;const img=document.createElement('img');img.src=versionedUrl((song.base||`library/${song.id}/`)+name,song);img.alt='原谱第'+(i+1)+'页';const bar=document.createElement('div');bar.className='follow-bar';bar.hidden=true;page.append(img,bar);$('scores').append(page)});$('mapStatus').textContent='教师人工片段';}
 
 const syncButton=document.createElement('button');syncButton.textContent='公网同步';syncButton.className='teacher-tool-btn';syncButton.hidden=true;managementBar.querySelector('.management-modes').append(syncButton);
-syncButton.onclick=async()=>{if(!IS_TEACHER_MODE||!ownerAccess)return;try{const r=await fetch('/api/admin/sync');const d=await r.json();if(!r.ok)throw Error(d.error);const box=document.createElement('dialog');box.className='import-dialog';const title=document.createElement('h2');title.textContent='公网同步状态';box.append(title);const audioAlerts=Array.isArray(d.largeFiles)?d.largeFiles:[];if(audioAlerts.length){const warn=document.createElement('div');warn.style.cssText='padding:10px 12px;margin:8px 0 12px;border-radius:10px;background:#fff7ed;border:1.5px solid #f59e0b;color:#9a3412;font-size:13px;line-height:1.55;';const strong=document.createElement('strong');strong.textContent=`⚠ 音频防胖提醒：检测到 ${audioAlerts.length} 个未压缩 .wav 或超过 15 MB 的待推送音频：`;warn.append(strong);const ul=document.createElement('ul');ul.style.cssText='margin:6px 0 6px;padding-left:18px;';audioAlerts.forEach(f=>{const li=document.createElement('li');const tag=f.kind==='chorus'?'【合唱】':f.kind==='builtin'?'【内置】':'【单声部】';const reasons=[];if(f.isWav)reasons.push('未压缩 WAV');if(f.isLarge||Number(f.sizeMB)>15)reasons.push('超过 15 MB');li.textContent=`${tag}《${f.title}》${f.file}（${f.sizeMB} MB${reasons.length?' · '+reasons.join(' / '):''}）`;ul.append(li)});warn.append(ul);const tip=document.createElement('div');tip.style.cssText='font-size:12px;color:#7c2d12;';tip.textContent='建议优先转为 .m4a / .mp3 以避免公网仓库膨胀和手机端加载卡顿；如确认无误可继续点击同步。';warn.append(tip);box.append(warn);}const soloTitle=document.createElement('p');soloTitle.style.cssText='font-weight:700;margin:8px 0 4px;';soloTitle.textContent=`单声部曲库（${(d.songs||[]).length} 首）`;box.append(soloTitle);for(const j of (d.songs||[])){const p=document.createElement('p');p.textContent=j.title+'：'+(j.message||j.state||'等待同步')+(j.lastSuccessAt?'；最近成功：'+new Date(j.lastSuccessAt).toLocaleString():'');box.append(p)}if(Array.isArray(d.chorusSongs)&&d.chorusSongs.length){const chTitle=document.createElement('p');chTitle.style.cssText='font-weight:700;margin:12px 0 4px;';chTitle.textContent=`合唱专栏（${d.chorusSongs.length} 首）`;box.append(chTitle);for(const c of d.chorusSongs){const p=document.createElement('p');p.textContent='【合唱】'+c.title+'：'+(c.message||c.state||'待同步')+(c.lastSuccessAt?'；最近成功：'+new Date(c.lastSuccessAt).toLocaleString():'');box.append(p)}}const retry=document.createElement('button');retry.textContent=audioAlerts.length?'我已知晓，仍要同步到公开网站':'立即同步到公开网站';retry.onclick=async()=>{if(audioAlerts.length){const listText=audioAlerts.slice(0,5).map(f=>`- ${f.file} (${f.sizeMB} MB)`).join('\n')+(audioAlerts.length>5?`\n...等共 ${audioAlerts.length} 个文件`:'');if(!window.confirm(`检测到未压缩 .wav 或大于 15 MB 的音频文件：\n${listText}\n\n建议优先转为 .m4a / .mp3 后再推送，以免仓库膨胀与手机端卡顿。\n确定要继续同步到公开网站吗？`))return;}retry.disabled=true;try{const r=await fetch('/api/admin/sync',{method:'POST'});if(!r.ok)throw Error('同步请求失败');retry.textContent='已加入同步队列，可关闭窗口';if(typeof window.tjRefreshChorusSyncDots==='function')window.tjRefreshChorusSyncDots();}catch(e){retry.textContent=e.message;retry.disabled=false}};const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>box.close();box.append(retry,close);box.onclose=()=>box.remove();document.body.append(box);box.showModal()}catch(e){status(e.message)}};
+const syncStageBanner=document.createElement('p');syncStageBanner.className='sync-stage-banner';syncStageBanner.hidden=true;syncStageBanner.style.cssText='margin:6px 0 0;padding:6px 8px;border-radius:8px;font-size:11px;line-height:1.45;background:rgba(255,255,255,.08);color:#e2f3ec;';
+managementBar.append(syncStageBanner);
+let syncPollTimer=null,syncWaitStartedAt=0,activeSyncDialogStage=null,syncLiveResetTimer=null;
+function renderSyncStage(stage,stageText){
+ const text=stageText||(stage==='pushing'?'1/3 正在推送到 GitHub…':stage==='waiting_pages'?'2/3 已推送，等待 GitHub Pages 刷新（期间可继续在本地操作）':stage==='live'?'3/3 公网已生效':stage==='failed'?'同步失败，请稍后重试':'');
+ if(activeSyncDialogStage){activeSyncDialogStage.textContent=text||'当前无进行中的同步任务';activeSyncDialogStage.hidden=!text;}
+ if(!ownerAccess||!text||stage==='idle'||stage==='pending'){syncStageBanner.hidden=true;return;}
+ syncStageBanner.textContent=text;
+ syncStageBanner.style.color=stage==='live'?'#86efac':stage==='failed'?'#fca5a5':'#fde68a';
+ syncStageBanner.hidden=false;
+ if(stage==='live'){
+  clearTimeout(syncLiveResetTimer);
+  syncLiveResetTimer=setTimeout(()=>{if(syncStageBanner.textContent==='3/3 公网已生效')syncStageBanner.hidden=true;},12000);
+ }
+}
+async function pollPublicSync(){
+ if(!IS_TEACHER_MODE||!ownerAccess)return;
+ clearTimeout(syncPollTimer);
+ try{
+  const r=await fetch('/api/admin/sync',{cache:'no-store'});
+  if(!r.ok)return;
+  const d=await r.json();
+  renderSyncStage(d.stage,d.stageText);
+  if(d.running||d.stage==='pushing'){
+   syncWaitStartedAt=0;
+   syncPollTimer=setTimeout(pollPublicSync,2000);
+   return;
+  }
+  if(d.stage==='waiting_pages'){
+   if(!syncWaitStartedAt)syncWaitStartedAt=Date.now();
+   const elapsed=Date.now()-syncWaitStartedAt;
+   let isLive=false;
+   if(d.publicUrl&&d.pushedToken){
+    try{
+     const pr=await fetch(d.publicUrl.replace(/\/?$/,'/')+'sync-version.json?t='+Date.now(),{cache:'no-store'});
+     if(pr.ok){
+      const pv=await pr.json();
+      if(pv&&pv.token===d.pushedToken)isLive=true;
+     }
+    }catch{}
+   }
+   if(isLive){
+    try{
+     const cr=await fetch('/api/admin/sync/check-public',{method:'POST'});
+     if(cr.ok){
+      const cd=await cr.json();
+      renderSyncStage(cd.stage||'live',cd.stageText||'3/3 公网已生效');
+      await refreshLibrary();
+      if(typeof window.tjRefreshChorusSyncDots==='function')window.tjRefreshChorusSyncDots();
+      if(cd.stage==='live'||cd.live)return;
+     }
+    }catch{}
+   }
+   if(elapsed<300000){
+    const interval=elapsed<60000?4000:8000;
+    syncPollTimer=setTimeout(pollPublicSync,interval);
+   }
+   return;
+  }
+  if(d.stage==='live'){
+   await refreshLibrary();
+   if(typeof window.tjRefreshChorusSyncDots==='function')window.tjRefreshChorusSyncDots();
+  }
+ }catch{}
+}
+syncButton.onclick=async()=>{if(!IS_TEACHER_MODE||!ownerAccess)return;try{const r=await fetch('/api/admin/sync',{cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.error);const box=document.createElement('dialog');box.className='import-dialog';const title=document.createElement('h2');title.textContent='公网同步状态';box.append(title);const stageBox=document.createElement('p');stageBox.style.cssText='padding:8px 10px;border-radius:8px;background:#eef6f2;color:#113d32;font-weight:600;margin:6px 0 10px;';activeSyncDialogStage=stageBox;box.append(stageBox);renderSyncStage(d.stage,d.stageText);const audioAlerts=Array.isArray(d.largeFiles)?d.largeFiles:[];if(audioAlerts.length){const warn=document.createElement('div');warn.style.cssText='padding:10px 12px;margin:8px 0 12px;border-radius:10px;background:#fff7ed;border:1.5px solid #f59e0b;color:#9a3412;font-size:13px;line-height:1.55;';const strong=document.createElement('strong');strong.textContent=`⚠ 音频防胖提醒：检测到 ${audioAlerts.length} 个未压缩 .wav 或超过 15 MB 的待推送音频：`;warn.append(strong);const ul=document.createElement('ul');ul.style.cssText='margin:6px 0 6px;padding-left:18px;';audioAlerts.forEach(f=>{const li=document.createElement('li');const tag=f.kind==='chorus'?'【合唱】':f.kind==='builtin'?'【内置】':'【单声部】';const reasons=[];if(f.isWav)reasons.push('未压缩 WAV');if(f.isLarge||Number(f.sizeMB)>15)reasons.push('超过 15 MB');li.textContent=`${tag}《${f.title}》${f.file}（${f.sizeMB} MB${reasons.length?' · '+reasons.join(' / '):''}）`;ul.append(li)});warn.append(ul);const tip=document.createElement('div');tip.style.cssText='font-size:12px;color:#7c2d12;';tip.textContent='建议优先转为 .m4a / .mp3 以避免公网仓库膨胀和手机端加载卡顿；如确认无误可继续点击同步。';warn.append(tip);box.append(warn);}const soloTitle=document.createElement('p');soloTitle.style.cssText='font-weight:700;margin:8px 0 4px;';soloTitle.textContent=`单声部曲库（${(d.songs||[]).length} 首）`;box.append(soloTitle);for(const j of (d.songs||[])){const p=document.createElement('p');p.textContent=j.title+'：'+(j.message||j.state||'等待同步')+(j.lastSuccessAt?'；最近成功：'+new Date(j.lastSuccessAt).toLocaleString():'');box.append(p)}if(Array.isArray(d.chorusSongs)&&d.chorusSongs.length){const chTitle=document.createElement('p');chTitle.style.cssText='font-weight:700;margin:12px 0 4px;';chTitle.textContent=`合唱专栏（${d.chorusSongs.length} 首）`;box.append(chTitle);for(const c of d.chorusSongs){const p=document.createElement('p');p.textContent='【合唱】'+c.title+'：'+(c.message||c.state||'待同步')+(c.lastSuccessAt?'；最近成功：'+new Date(c.lastSuccessAt).toLocaleString():'');box.append(p)}}const retry=document.createElement('button');retry.textContent=audioAlerts.length?'我已知晓，仍要同步到公开网站':'立即同步到公开网站';retry.onclick=async()=>{if(audioAlerts.length){const listText=audioAlerts.slice(0,5).map(f=>`- ${f.file} (${f.sizeMB} MB)`).join('\n')+(audioAlerts.length>5?`\n...等共 ${audioAlerts.length} 个文件`:'');if(!window.confirm(`检测到未压缩 .wav 或大于 15 MB 的音频文件：\n${listText}\n\n建议优先转为 .m4a / .mp3 后再推送，以免仓库膨胀与手机端卡顿。\n确定要继续同步到公开网站吗？`))return;}retry.disabled=true;try{syncWaitStartedAt=0;renderSyncStage('pushing','1/3 正在推送到 GitHub…');const r=await fetch('/api/admin/sync',{method:'POST'});if(!r.ok)throw Error('同步请求失败');retry.textContent='1/3 正在推送到 GitHub…（可关闭窗口）';pollPublicSync();if(typeof window.tjRefreshChorusSyncDots==='function')window.tjRefreshChorusSyncDots();}catch(e){retry.textContent=e.message;retry.disabled=false}};const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>box.close();box.append(retry,close);box.onclose=()=>{activeSyncDialogStage=null;box.remove();};document.body.append(box);box.showModal();if(d.running||d.stage==='waiting_pages')pollPublicSync();}catch(e){status(e.message)}};
 
 window.tjApplyGridTimeline=async function(songId,payload){
  if(!IS_TEACHER_MODE)return;

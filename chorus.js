@@ -2846,5 +2846,5 @@
     await initChorusCatalog();
   };
   initChorusCatalog();
-  setInterval(() => { if (isTeacher() && st.songs.length) refreshChorusSyncDots(); }, 15000);
+  setInterval(() => { if (isTeacher() && st.songs.length) refreshChorusSyncDots(); }, 5000);
 })();
