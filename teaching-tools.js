@@ -745,8 +745,22 @@
     evDialog.className = 'export-video-dialog';
     evDialog.innerHTML = `
       <div class="ev-head">
-        <h2>导出高清动态简谱视频 (MP4)</h2>
+        <h2 data-ev-title>导出高清动态简谱视频 (MP4)</h2>
         <button type="button" class="ev-close" data-ev-close>关闭</button>
+      </div>
+      <div class="ev-group" data-ev-format-group hidden>
+        <p class="ev-group-title">导出格式（可单选或多选）</p>
+        <div class="ev-format-checks">
+          <label class="ev-ch-check is-checked">
+            <input type="checkbox" name="evFmtMp4" value="mp4" checked>
+            <span>🎬 MP4 视频（动态简谱画面）</span>
+          </label>
+          <label class="ev-ch-check">
+            <input type="checkbox" name="evFmtMp3" value="mp3">
+            <span>🎵 MP3 音频（纯音频快速导出）</span>
+          </label>
+        </div>
+        <p class="ev-note" data-ev-format-note hidden>仅导出 MP3 音频，已自动跳过画面、光标与水印设置。</p>
       </div>
       <div class="ev-group" data-ev-solo-group>
         <p class="ev-group-title">音轨选择</p>
@@ -765,12 +779,16 @@
         <p class="ev-note" data-ev-tracknote>正在检测当前曲目可用音轨…</p>
       </div>
       <div class="ev-group" data-ev-chorus-group hidden>
-        <p class="ev-group-title">合唱声部选择（默认跟随底部控制台）</p>
+        <p class="ev-group-title">导出声部（可多选，按勾选依次批量导出）</p>
         <div class="ev-chorus-quick" data-ev-chorus-quick></div>
         <div class="ev-chorus-checks" data-ev-chorus-checks></div>
-        <p class="ev-note" data-ev-chorus-note>请选择要混音导出的声部…</p>
+        <label class="ev-radio ev-backing-toggle" data-ev-backing-wrap>
+          <input type="checkbox" name="evChorusBacking">
+          <span>轻带其他声部垫底（20% 音量，方便学员找进拍点）</span>
+        </label>
+        <p class="ev-note" data-ev-chorus-note>请选择要导出的声部…</p>
       </div>
-      <div class="ev-group">
+      <div class="ev-group" data-ev-video-only>
         <p class="ev-group-title">指示样式</p>
         <label class="ev-radio">
           <input type="radio" name="evCursorMode" value="sweep" checked>
@@ -781,7 +799,7 @@
           <span>小节点亮（整小节高亮 + 清晰边框，跳格切换）</span>
         </label>
       </div>
-      <div class="ev-group">
+      <div class="ev-group" data-ev-video-only>
         <p class="ev-group-title">板书批注（可多选）</p>
         <label class="ev-radio">
           <input type="checkbox" name="evIncludeBreath" checked>
@@ -792,7 +810,7 @@
           <span data-ev-notes-label>包含文字提示（演唱提示胶囊）</span>
         </label>
       </div>
-      <div class="ev-group" data-ev-wm-group>
+      <div class="ev-group" data-ev-wm-group data-ev-video-only>
         <p class="ev-group-title">水印设置</p>
         <label class="ev-radio" data-ev-wm-on>
           <input type="radio" name="evWatermark" value="on" checked>
@@ -816,6 +834,12 @@
     document.body.append(evDialog);
 
     const eq = sel => evDialog.querySelector(sel);
+    const titleEl = eq('[data-ev-title]');
+    const formatGroup = eq('[data-ev-format-group]');
+    const fmtMp4Cb = eq('input[name="evFmtMp4"]');
+    const fmtMp3Cb = eq('input[name="evFmtMp3"]');
+    const formatNoteEl = eq('[data-ev-format-note]');
+    const videoOnlyGroups = Array.from(evDialog.querySelectorAll('[data-ev-video-only]'));
     const startBtn = eq('[data-ev-start]');
     const cancelBtn = eq('[data-ev-cancel]');
     const closeBtn = eq('[data-ev-close]');
@@ -827,10 +851,13 @@
     const chorusGroup = eq('[data-ev-chorus-group]');
     const chorusQuickEl = eq('[data-ev-chorus-quick]');
     const chorusChecksEl = eq('[data-ev-chorus-checks]');
+    const backingWrap = eq('[data-ev-backing-wrap]');
+    const backingCb = eq('input[name="evChorusBacking"]');
     const chorusNoteEl = eq('[data-ev-chorus-note]');
 
     let exporting = false;
     let exportCancelled = false;
+    let activeAbortCtrl = null;
     let availTracks = { accUrl: '', vocUrl: '', hasAcc: false, hasVoc: false };
     let chorusExportCtx = null;
     const isMultiPartChorus = () => !!(chorusExportCtx && chorusExportCtx.isChorus && chorusExportCtx.choralMode === 'multi_part');
@@ -858,50 +885,145 @@
       return stripped || String(label || '声部').replace(/[\\/:*?"<>|\s]+/g, '');
     }
 
-    function getSelectedChorusTracks() {
-      if (!isMultiPartChorus() || !chorusChecksEl) return [];
-      const checkedIds = new Set(
-        Array.from(chorusChecksEl.querySelectorAll('input[type="checkbox"]:checked'))
-          .map(i => i.value)
-      );
-      return (chorusExportCtx.tracks || []).filter(tr => checkedIds.has(tr.id));
+    function getChorusPlaybackRate() {
+      const r = Number(chorusExportCtx?.rate);
+      return Number.isFinite(r) && r > 0.25 && r <= 2.5 ? r : 1;
     }
 
-    function getChorusPartTag(allTracks, selectedTracks) {
-      if (!selectedTracks.length) return '未选声部';
-      if (allTracks.length > 1 && selectedTracks.length === allTracks.length) return '合奏';
-      if (selectedTracks.length === 1) {
-        if (selectedTracks[0].isAccompaniment) return '纯伴奏';
-        return `${cleanChorusPartName(selectedTracks[0].label)}独奏`;
+    function getSelectedChorusFormats() {
+      const fmts = [];
+      if (fmtMp4Cb?.checked) fmts.push('mp4');
+      if (fmtMp3Cb?.checked) fmts.push('mp3');
+      return fmts;
+    }
+
+    function getSelectedChorusTargets() {
+      if (!isMultiPartChorus() || !chorusChecksEl) return [];
+      const allTracks = chorusExportCtx.tracks || [];
+      const trackById = new Map(allTracks.map(tr => [tr.id, tr]));
+      const targets = [];
+      chorusChecksEl.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => {
+        if (cb.value === '__ensemble__') {
+          targets.push({ kind: 'ensemble', id: '__ensemble__', label: '合奏' });
+        } else {
+          const tr = trackById.get(cb.value);
+          if (tr) {
+            targets.push({
+              kind: tr.isAccompaniment ? 'accompaniment' : 'part',
+              id: tr.id,
+              label: tr.isAccompaniment ? '纯伴奏' : cleanChorusPartName(tr.label),
+              track: tr,
+            });
+          }
+        }
+      });
+      return targets;
+    }
+
+    function buildChorusExportJobs() {
+      const targets = getSelectedChorusTargets();
+      const formats = getSelectedChorusFormats();
+      const backing = !!backingCb?.checked;
+      const rate = getChorusPlaybackRate();
+      const rateSuffix = Math.abs(rate - 1) > 0.001 ? `-${rate}x` : '';
+      const songTitle = getSongTitleForFile();
+      const jobs = [];
+      const usedNames = new Set();
+
+      for (const target of targets) {
+        const useBacking = backing && target.kind === 'part' && (chorusExportCtx?.tracks?.length || 0) > 1;
+        const partTag = target.kind === 'ensemble'
+          ? '合奏'
+          : target.kind === 'accompaniment'
+            ? '纯伴奏'
+            : (useBacking ? `${target.label}(带垫底)` : target.label);
+        for (const fmt of formats) {
+          let base = `${songTitle}-${partTag}${rateSuffix}`;
+          let filename = `${base}.${fmt}`;
+          let dup = 2;
+          while (usedNames.has(filename)) {
+            filename = `${base}-${dup++}.${fmt}`;
+          }
+          usedNames.add(filename);
+          jobs.push({ target, format: fmt, backing: useBacking, baseName: filename.slice(0, -(fmt.length + 1)), filename });
+        }
       }
-      return selectedTracks.map(tr => tr.isAccompaniment ? '伴奏' : cleanChorusPartName(tr.label)).join('+');
+      return jobs;
+    }
+
+    function getListeningTargetIds() {
+      const allTracks = chorusExportCtx?.tracks || [];
+      const enabledSet = new Set(Array.isArray(chorusExportCtx?.enabledIds) ? chorusExportCtx.enabledIds : []);
+      if (!allTracks.length) return [];
+      if (!enabledSet.size || enabledSet.size >= allTracks.length) return ['__ensemble__'];
+      const vocalIds = allTracks.filter(tr => !tr.isAccompaniment && enabledSet.has(tr.id)).map(tr => tr.id);
+      if (vocalIds.length) return vocalIds;
+      const accIds = allTracks.filter(tr => tr.isAccompaniment && enabledSet.has(tr.id)).map(tr => tr.id);
+      return accIds.length ? accIds : ['__ensemble__'];
     }
 
     function syncChorusExportSelectionUI() {
       if (!isMultiPartChorus()) return;
       const allTracks = chorusExportCtx.tracks || [];
-      const selected = getSelectedChorusTracks();
-      const allOn = allTracks.length > 0 && selected.length === allTracks.length;
-      const soloId = selected.length === 1 && !selected[0].isAccompaniment ? selected[0].id : null;
+      const fmts = getSelectedChorusFormats();
+      const wantMp4 = fmts.includes('mp4');
+      const wantMp3 = fmts.includes('mp3');
+      const targets = getSelectedChorusTargets();
+      const jobs = buildChorusExportJobs();
+
+      // Update format checkbox styling & fold video-only options when only MP3 is selected
+      [fmtMp4Cb, fmtMp3Cb].forEach(cb => {
+        cb?.closest('label')?.classList.toggle('is-checked', !!cb.checked);
+      });
+      const mp3Only = !wantMp4 && wantMp3;
+      videoOnlyGroups.forEach(g => { g.hidden = mp3Only; });
+      if (formatNoteEl) formatNoteEl.hidden = !mp3Only;
+
+      // Update backing mix toggle availability (only meaningful for single vocal parts when >1 track exists)
+      const hasSingleVocal = targets.some(t => t.kind === 'part');
+      const canBacking = hasSingleVocal && allTracks.length > 1;
+      if (backingWrap && backingCb) {
+        backingWrap.classList.toggle('is-disabled', !canBacking);
+        backingCb.disabled = exporting || !canBacking;
+      }
+
+      // Highlight quick buttons
+      const allCbs = Array.from(chorusChecksEl?.querySelectorAll('input[type="checkbox"]') || []);
+      const checkedVals = new Set(allCbs.filter(cb => cb.checked).map(cb => cb.value));
+      const allSelected = allCbs.length > 0 && checkedVals.size === allCbs.length;
+      const listeningIds = getListeningTargetIds();
+      const listeningMatch = listeningIds.length === checkedVals.size && listeningIds.every(id => checkedVals.has(id));
 
       chorusQuickEl?.querySelectorAll('button[data-ev-cq]').forEach(btn => {
         const q = btn.dataset.evCq;
-        btn.classList.toggle('is-active', q === '__all__' ? allOn : soloId === q);
+        btn.classList.toggle('is-active', q === '__all__' ? allSelected : q === '__current__' ? listeningMatch : false);
       });
-      chorusChecksEl?.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+      allCbs.forEach(cb => {
         cb.closest('label')?.classList.toggle('is-checked', cb.checked);
       });
 
-      if (!selected.length) {
+      if (!fmts.length) {
         chorusNoteEl.className = 'ev-note is-warn';
-        chorusNoteEl.textContent = '请至少勾选 1 个声部或伴奏后再导出。';
+        chorusNoteEl.textContent = '请至少勾选一种导出格式（MP4 视频 或 MP3 音频）。';
         startBtn.disabled = true;
-      } else {
-        const tag = getChorusPartTag(allTracks, selected);
-        chorusNoteEl.className = 'ev-note';
-        chorusNoteEl.textContent = `已选 ${selected.length} 轨（自动防爆音均衡混音）· 导出标识：${getSongTitleForFile()}_${tag}.mp4`;
-        startBtn.disabled = false;
+        startBtn.textContent = '开始导出';
+        return;
       }
+      if (!targets.length) {
+        chorusNoteEl.className = 'ev-note is-warn';
+        chorusNoteEl.textContent = '请至少勾选 1 个要导出的声部或合奏。';
+        startBtn.disabled = true;
+        startBtn.textContent = '开始导出';
+        return;
+      }
+
+      const rate = getChorusPlaybackRate();
+      const rateInfo = Math.abs(rate - 1) > 0.001 ? ` · 按当前速度 ${rate}× 导出` : '';
+      const preview = jobs.slice(0, 3).map(j => j.filename).join('、') + (jobs.length > 3 ? ` 等共 ${jobs.length} 个文件` : '');
+      chorusNoteEl.className = 'ev-note';
+      chorusNoteEl.textContent = `将依次导出 ${jobs.length} 个文件：${preview}${rateInfo}`;
+      startBtn.disabled = false;
+      startBtn.textContent = jobs.length > 1 ? `批量导出 (${jobs.length} 个文件)` : '选择保存位置并开始导出';
     }
 
     function setupChorusTrackPicker() {
@@ -914,52 +1036,66 @@
         startBtn.disabled = true;
         return;
       }
-      const initSet = new Set(
-        Array.isArray(chorusExportCtx.enabledIds) && chorusExportCtx.enabledIds.length
-          ? chorusExportCtx.enabledIds
-          : allTracks.map(tr => tr.id)
-      );
+      const initTargets = new Set(getListeningTargetIds());
 
       const allBtn = document.createElement('button');
       allBtn.type = 'button';
       allBtn.className = 'ev-ch-btn';
       allBtn.dataset.evCq = '__all__';
-      allBtn.textContent = '全部合奏';
+      allBtn.textContent = '全选';
       allBtn.onclick = () => {
         chorusChecksEl.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = true; });
         syncChorusExportSelectionUI();
       };
       chorusQuickEl.append(allBtn);
 
-      allTracks.forEach(tr => {
-        if (!tr.isAccompaniment) {
-          const soloBtn = document.createElement('button');
-          soloBtn.type = 'button';
-          soloBtn.className = 'ev-ch-btn';
-          soloBtn.dataset.evCq = tr.id;
-          soloBtn.textContent = `${cleanChorusPartName(tr.label)}独奏`;
-          soloBtn.onclick = () => {
-            chorusChecksEl.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-              cb.checked = cb.value === tr.id;
-            });
-            syncChorusExportSelectionUI();
-          };
-          chorusQuickEl.append(soloBtn);
-        }
+      const curBtn = document.createElement('button');
+      curBtn.type = 'button';
+      curBtn.className = 'ev-ch-btn';
+      curBtn.dataset.evCq = '__current__';
+      curBtn.textContent = '仅选当前试听声部';
+      curBtn.onclick = () => {
+        const curSet = new Set(getListeningTargetIds());
+        chorusChecksEl.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+          cb.checked = curSet.has(cb.value);
+        });
+        syncChorusExportSelectionUI();
+      };
+      chorusQuickEl.append(curBtn);
 
+      // 1. Ensemble option (all tracks mixed)
+      const ensLbl = document.createElement('label');
+      ensLbl.className = 'ev-ch-check';
+      const ensCb = document.createElement('input');
+      ensCb.type = 'checkbox';
+      ensCb.name = 'evChorusPart';
+      ensCb.value = '__ensemble__';
+      ensCb.checked = initTargets.has('__ensemble__');
+      ensCb.onchange = syncChorusExportSelectionUI;
+      const ensSp = document.createElement('span');
+      ensSp.textContent = '合奏（全声部）';
+      ensLbl.append(ensCb, ensSp);
+      chorusChecksEl.append(ensLbl);
+
+      // 2. Individual vocal parts & optional accompaniment
+      allTracks.forEach(tr => {
         const lbl = document.createElement('label');
         lbl.className = 'ev-ch-check' + (tr.isAccompaniment ? ' is-acc' : '');
         const cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.name = 'evChorusPart';
         cb.value = tr.id;
-        cb.checked = initSet.has(tr.id);
+        cb.checked = initTargets.has(tr.id);
         cb.onchange = syncChorusExportSelectionUI;
         const sp = document.createElement('span');
-        sp.textContent = tr.isAccompaniment ? `🎹 ${tr.label}` : tr.label;
+        sp.textContent = tr.isAccompaniment ? `🎹 纯伴奏` : tr.label;
         lbl.append(cb, sp);
         chorusChecksEl.append(lbl);
       });
+
+      if (fmtMp4Cb) fmtMp4Cb.onchange = syncChorusExportSelectionUI;
+      if (fmtMp3Cb) fmtMp3Cb.onchange = syncChorusExportSelectionUI;
+      if (backingCb) backingCb.onchange = syncChorusExportSelectionUI;
 
       syncChorusExportSelectionUI();
     }
@@ -1148,69 +1284,224 @@
       }
     }
 
-    // 合唱多声部离线混音（与控制台相同的 1/sqrt(N) 均衡 + DynamicsCompressorNode 防爆音）
-    async function buildChorusMixedAudio(selectedTracks) {
+    // 合唱多声部一次性解码缓存（避免批量导出时重复下载与解码）
+    async function decodeChorusTracksOnce(tracks, onProgress) {
       const SR = 48000;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const tmpCtx = new AudioCtx({ sampleRate: SR });
+      const map = new Map();
       try {
-        const decoded = [];
-        for (let i = 0; i < selectedTracks.length; i++) {
+        for (let i = 0; i < tracks.length; i++) {
           if (exportCancelled) throw new Error('CANCELLED');
-          const tr = selectedTracks[i];
-          setProgress(4 + Math.round((i / selectedTracks.length) * 8), `正在解码「${tr.label}」(${i + 1}/${selectedTracks.length})…`);
+          const tr = tracks[i];
+          if (typeof onProgress === 'function') {
+            onProgress(i, tracks.length, tr);
+          }
           const r = await fetch(tr.url, { mode: 'cors' });
           if (!r.ok) throw new Error(`声部「${tr.label}」下载失败 (${r.status})`);
           const ab = await r.arrayBuffer();
           const buf = await tmpCtx.decodeAudioData(ab);
-          decoded.push({ tr, buf });
+          map.set(tr.id, buf);
         }
-        if (exportCancelled) throw new Error('CANCELLED');
+        return map;
+      } finally {
+        tmpCtx.close().catch(() => {});
+      }
+    }
 
-        const totalSec = decoded.reduce((m, item) => Math.max(m, item.buf.duration || 0), 0);
-        if (!totalSec || !Number.isFinite(totalSec)) throw new Error('所选声部音轨时长无效');
+    // 合唱声部离线混音：支持全声部合奏、100% 纯单声部、以及「目标声部 100% + 其余声部 20% 垫底」，并同步当前播放速度
+    async function buildChorusAudioForTarget(decodedMap, target, allTracks, backingMix, playbackRate) {
+      const SR = 48000;
+      const rate = Number.isFinite(playbackRate) && playbackRate > 0.25 && playbackRate <= 2.5 ? playbackRate : 1;
+      const entries = [];
 
-        setProgress(13, `正在离线均衡混音（${decoded.length} 轨防爆音处理）…`);
-        const frameCount = Math.ceil(totalSec * SR);
-        const off = new OfflineAudioContext(2, frameCount, SR);
+      if (target.kind === 'ensemble') {
+        const avail = allTracks.filter(tr => decodedMap.has(tr.id));
+        const activeCount = avail.length;
+        const hasVocal = avail.some(tr => !tr.isAccompaniment);
+        const baseGain = activeCount <= 1 ? 0.95 : Math.min(0.82, 0.96 / Math.sqrt(activeCount));
+        for (const tr of avail) {
+          const g = (tr.isAccompaniment && hasVocal && activeCount > 1) ? baseGain * 0.85 : baseGain;
+          entries.push({ buf: decodedMap.get(tr.id), gain: g });
+        }
+      } else if (target.kind === 'part') {
+        const mainBuf = decodedMap.get(target.id);
+        if (mainBuf) entries.push({ buf: mainBuf, gain: 1.0 });
+        if (backingMix) {
+          for (const tr of allTracks) {
+            if (tr.id === target.id) continue;
+            const b = decodedMap.get(tr.id);
+            if (b) entries.push({ buf: b, gain: 0.20 });
+          }
+        }
+      } else {
+        const accBuf = decodedMap.get(target.id);
+        if (accBuf) entries.push({ buf: accBuf, gain: 1.0 });
+      }
 
+      if (!entries.length) throw new Error('所选声部音轨数据缺失');
+      const origSec = entries.reduce((m, e) => Math.max(m, e.buf.duration || 0), 0);
+      if (!origSec || !Number.isFinite(origSec)) throw new Error('所选声部音轨时长无效');
+
+      const outSec = origSec / rate;
+      const frameCount = Math.max(1, Math.ceil(outSec * SR));
+      const off = new OfflineAudioContext(2, frameCount, SR);
+
+      let destNode = off.destination;
+      if (entries.length > 1) {
         const compressor = off.createDynamicsCompressor();
         compressor.threshold.value = -10;
         compressor.knee.value = 16;
         compressor.ratio.value = 6;
         compressor.attack.value = 0.003;
         compressor.release.value = 0.14;
-
         const masterGain = off.createGain();
         masterGain.gain.value = 0.92;
         compressor.connect(masterGain);
         masterGain.connect(off.destination);
-
-        const activeCount = decoded.length;
-        const hasVocal = decoded.some(d => !d.tr.isAccompaniment);
-        const baseGain = activeCount <= 1 ? 0.95 : Math.min(0.82, 0.96 / Math.sqrt(activeCount));
-
-        for (const { tr, buf } of decoded) {
-          const s = off.createBufferSource();
-          const g = off.createGain();
-          g.gain.value = (tr.isAccompaniment && hasVocal && activeCount > 1) ? baseGain * 0.85 : baseGain;
-          s.buffer = buf;
-          s.connect(g).connect(compressor);
-          s.start(0);
-        }
-
-        const rendered = await off.startRendering();
-        for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
-          const data = rendered.getChannelData(ch);
-          for (let i = 0; i < data.length; i++) {
-            if (data[i] > 0.98) data[i] = 0.98;
-            else if (data[i] < -0.98) data[i] = -0.98;
-          }
-        }
-        return rendered;
-      } finally {
-        tmpCtx.close().catch(() => {});
+        destNode = compressor;
       }
+
+      for (const { buf, gain } of entries) {
+        const s = off.createBufferSource();
+        const g = off.createGain();
+        g.gain.value = gain;
+        s.buffer = buf;
+        s.playbackRate.value = rate;
+        s.connect(g).connect(destNode);
+        s.start(0);
+      }
+
+      const rendered = await off.startRendering();
+      for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+        const data = rendered.getChannelData(ch);
+        for (let i = 0; i < data.length; i++) {
+          if (data[i] > 0.98) data[i] = 0.98;
+          else if (data[i] < -0.98) data[i] = -0.98;
+        }
+      }
+      return { buffer: rendered, origDuration: origSec, playbackRate: rate };
+    }
+
+    function encodeStereoWav(audioBuffer) {
+      const numCh = Math.min(2, audioBuffer.numberOfChannels || 1);
+      const sr = audioBuffer.sampleRate;
+      const len = audioBuffer.length;
+      const dataBytes = len * numCh * 2;
+      const ab = new ArrayBuffer(44 + dataBytes);
+      const view = new DataView(ab);
+      const writeStr = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + dataBytes, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, numCh, true);
+      view.setUint32(24, sr, true);
+      view.setUint32(28, sr * numCh * 2, true);
+      view.setUint16(32, numCh * 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, dataBytes, true);
+
+      const ch0 = audioBuffer.getChannelData(0);
+      const ch1 = numCh > 1 ? audioBuffer.getChannelData(1) : ch0;
+      let offset = 44;
+      for (let i = 0; i < len; i++) {
+        let s0 = ch0[i];
+        if (s0 > 1) s0 = 1; else if (s0 < -1) s0 = -1;
+        view.setInt16(offset, s0 < 0 ? s0 * 0x8000 : s0 * 0x7fff, true);
+        offset += 2;
+        if (numCh > 1) {
+          let s1 = ch1[i];
+          if (s1 > 1) s1 = 1; else if (s1 < -1) s1 = -1;
+          view.setInt16(offset, s1 < 0 ? s1 * 0x8000 : s1 * 0x7fff, true);
+          offset += 2;
+        }
+      }
+      return new Blob([ab], { type: 'audio/wav' });
+    }
+
+    function loadLameJs() {
+      if (window.lamejs) return Promise.resolve(window.lamejs);
+      const cdns = [
+        'https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js',
+        'https://unpkg.com/lamejs@1.2.1/lame.min.js',
+      ];
+      return new Promise(resolve => {
+        let idx = 0;
+        const tryNext = () => {
+          if (idx >= cdns.length) { resolve(null); return; }
+          const s = document.createElement('script');
+          s.src = cdns[idx++];
+          s.async = true;
+          s.onload = () => resolve(window.lamejs || null);
+          s.onerror = () => { s.remove(); tryNext(); };
+          document.head.append(s);
+        };
+        tryNext();
+      });
+    }
+
+    async function encodeMp3WithLameJs(audioBuffer) {
+      const lame = await loadLameJs();
+      if (!lame || typeof lame.Mp3Encoder !== 'function') {
+        throw new Error('MP3 编码器不可用（本机 ffmpeg 未就绪且前端编码库加载失败）');
+      }
+      const numCh = Math.min(2, audioBuffer.numberOfChannels || 1);
+      const sr = audioBuffer.sampleRate;
+      const encoder = new lame.Mp3Encoder(numCh, sr, 192);
+      const ch0 = audioBuffer.getChannelData(0);
+      const ch1 = numCh > 1 ? audioBuffer.getChannelData(1) : ch0;
+      const toInt16 = (arr, start, end) => {
+        const out = new Int16Array(end - start);
+        for (let i = start; i < end; i++) {
+          let s = arr[i];
+          if (s > 1) s = 1; else if (s < -1) s = -1;
+          out[i - start] = s < 0 ? s * 0x8000 : s * 0x7fff;
+        }
+        return out;
+      };
+      const blockSize = 1152;
+      const chunks = [];
+      for (let i = 0; i < audioBuffer.length; i += blockSize) {
+        if (exportCancelled) throw new Error('CANCELLED');
+        const end = Math.min(i + blockSize, audioBuffer.length);
+        const left = toInt16(ch0, i, end);
+        const mp3buf = numCh > 1
+          ? encoder.encodeBuffer(left, toInt16(ch1, i, end))
+          : encoder.encodeBuffer(left);
+        if (mp3buf && mp3buf.length) chunks.push(new Uint8Array(mp3buf));
+        if ((i / blockSize) % 120 === 0) await new Promise(r => setTimeout(r, 0));
+      }
+      const tail = encoder.flush();
+      if (tail && tail.length) chunks.push(new Uint8Array(tail));
+      return new Blob(chunks, { type: 'audio/mpeg' });
+    }
+
+    async function encodeAudioBufferToMp3(audioBuffer, abortSignal) {
+      const wavBlob = encodeStereoWav(audioBuffer);
+      try {
+        const res = await fetch('/api/admin/chorus/encode-mp3', {
+          method: 'POST',
+          headers: { 'Content-Type': 'audio/wav' },
+          body: wavBlob,
+          signal: abortSignal,
+        });
+        if (res.ok && /audio\/mpeg/i.test(res.headers.get('content-type') || '')) {
+          return await res.blob();
+        }
+        if (res.status === 403) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.error || '需要教师权限才能导出 MP3');
+        }
+      } catch (e) {
+        if (e && (e.name === 'AbortError' || e.message === 'CANCELLED')) throw new Error('CANCELLED');
+        if (e && /教师权限/.test(e.message || '')) throw e;
+      }
+      if (exportCancelled) throw new Error('CANCELLED');
+      return await encodeMp3WithLameJs(audioBuffer);
     }
 
     function syncWatermarkUI() {
@@ -1228,9 +1519,10 @@
     }
     syncWatermarkUI();
 
-    function createScoreRenderer(imgs, totalDuration, withWatermark, cursorMode, annOpts, overrideGrid) {
+    function createScoreRenderer(imgs, totalDuration, withWatermark, cursorMode, annOpts, overrideGrid, playbackRate = 1) {
       const useWatermark = window.IS_TEACHER_MODE === true ? !!withWatermark : true;
       const gridToUse = overrideGrid || (typeof activeGrid !== 'undefined' ? activeGrid : null);
+      const speedRate = Number.isFinite(playbackRate) && playbackRate > 0 ? playbackRate : 1;
       const W = 1920, H = 1080;
       const canvas = document.createElement('canvas');
       canvas.width = W;
@@ -1309,7 +1601,7 @@
       }
 
       function drawFrame(t, frameIndex) {
-        const box = getSweepBoxAt(t);
+        const box = getSweepBoxAt(t * speedRate);
         if (box && box.rowKey !== lastRowKey) {
           lastRowKey = box.rowKey;
           targetScrollY = Math.max(0, Math.min(maxScrollY, box.y - H * 0.30));
@@ -1433,7 +1725,8 @@
       return null;
     }
 
-    async function encodeWithWebCodecs(audioBuffer, renderer, Mp4Muxer) {
+    async function encodeWithWebCodecs(audioBuffer, renderer, Mp4Muxer, onProgress) {
+      const report = typeof onProgress === 'function' ? onProgress : setProgress;
       const FPS = 30;
       const SR = audioBuffer.sampleRate;
       const CH = audioBuffer.numberOfChannels;
@@ -1476,7 +1769,7 @@
 
       try {
         // 1. Encode full offline audio buffer in 4096-sample chunks
-        setProgress(16, '正在编码音频轨…');
+        report(16, '正在编码音频轨…');
         const chunkLen = 4096;
         const ch0 = audioBuffer.getChannelData(0);
         const ch1 = CH > 1 ? audioBuffer.getChannelData(1) : ch0;
@@ -1519,7 +1812,7 @@
 
           if (f % 15 === 0 || f === totalFrames - 1) {
             const pct = 20 + Math.round((f / totalFrames) * 76);
-            setProgress(pct, `正在合成视频：${pct}%`);
+            report(pct, `正在合成视频：${pct}%`);
             await new Promise(r => setTimeout(r, 0));
           }
           while (videoEncoder.encodeQueueSize > 8) {
@@ -1527,7 +1820,7 @@
             await new Promise(r => setTimeout(r, 4));
           }
         }
-        setProgress(97, '正在封装 MP4 文件…');
+        report(97, '正在封装 MP4 文件…');
         await videoEncoder.flush();
         muxer.finalize();
         return new Blob([muxer.target.buffer], { type: 'video/mp4' });
@@ -1537,7 +1830,8 @@
       }
     }
 
-    async function encodeWithMediaRecorder(audioBuffer, renderer) {
+    async function encodeWithMediaRecorder(audioBuffer, renderer, onProgress) {
+      const report = typeof onProgress === 'function' ? onProgress : setProgress;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const playCtx = new AudioCtx({ sampleRate: audioBuffer.sampleRate });
       const dest = playCtx.createMediaStreamDestination();
@@ -1578,7 +1872,7 @@
           const elapsed = (performance.now() - startTs) / 1000;
           renderer.drawFrame(Math.min(elapsed, totalSec), frameIdx++);
           const pct = 20 + Math.min(76, Math.round((elapsed / totalSec) * 76));
-          setProgress(pct, `正在合成视频（兼容模式）：${pct}%`);
+          report(pct, `正在合成视频（兼容模式）：${pct}%`);
           if (elapsed >= totalSec) {
             try { src.stop(); } catch {}
             try { rec.stop(); } catch {}
@@ -1615,31 +1909,197 @@
       setTimeout(() => URL.revokeObjectURL(url), 4000);
     }
 
+    async function saveBlobToDirectory(blob, dirHandle, filename) {
+      const fh = await dirHandle.getFileHandle(filename, { create: true });
+      await saveBlob(blob, fh, filename);
+    }
+
+    async function runChorusBatchExport(jobs, opts) {
+      const { cursorMode, includeBreath, includeNotes, useWatermark } = opts;
+      const allTracks = chorusExportCtx.tracks || [];
+      const playbackRate = getChorusPlaybackRate();
+      const needsVideo = jobs.some(j => j.format === 'mp4');
+
+      // Pick save target synchronously inside user gesture
+      let singleFileHandle = null;
+      let batchDirHandle = null;
+      if (jobs.length === 1) {
+        if (typeof window.showSaveFilePicker === 'function') {
+          const isMp3 = jobs[0].format === 'mp3';
+          try {
+            singleFileHandle = await window.showSaveFilePicker({
+              suggestedName: jobs[0].filename,
+              types: [
+                isMp3
+                  ? { description: 'MP3 音频', accept: { 'audio/mpeg': ['.mp3'] } }
+                  : { description: 'MP4 视频', accept: { 'video/mp4': ['.mp4'] } },
+              ],
+            });
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+          }
+        }
+      } else if (typeof window.showDirectoryPicker === 'function') {
+        try {
+          batchDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+
+      exporting = true;
+      exportCancelled = false;
+      startBtn.disabled = true;
+      closeBtn.disabled = true;
+      cancelBtn.textContent = '取消导出';
+      evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"], .ev-ch-btn').forEach(i => { i.disabled = true; });
+      if (typeof pause === 'function') pause();
+      if (typeof chorusExportCtx.pauseChorus === 'function') chorusExportCtx.pauseChorus();
+
+      let completedCount = 0;
+      const exportedNames = [];
+      try {
+        // 1. Determine unique tracks needed across all jobs and decode once
+        const neededIds = new Set();
+        for (const job of jobs) {
+          if (job.target.kind === 'ensemble' || job.backing) {
+            allTracks.forEach(tr => neededIds.add(tr.id));
+          } else {
+            neededIds.add(job.target.id);
+          }
+        }
+        const tracksToDecode = allTracks.filter(tr => neededIds.has(tr.id));
+        setProgress(2, `正在准备资源（共 ${jobs.length} 项）…`);
+
+        const [decodedMap, imgs, muxerLib] = await Promise.all([
+          decodeChorusTracksOnce(tracksToDecode, (idx, total, tr) => {
+            setProgress(2 + Math.round(((idx + 0.5) / Math.max(1, total)) * 8), `正在解码声部「${tr.label}」(${idx + 1}/${total})…`);
+          }),
+          needsVideo ? collectScoreImages() : Promise.resolve(null),
+          needsVideo ? loadMp4Muxer() : Promise.resolve(null),
+        ]);
+        if (exportCancelled) throw new Error('CANCELLED');
+
+        const mixCache = new Map();
+        const totalJobs = jobs.length;
+
+        for (let i = 0; i < totalJobs; i++) {
+          if (exportCancelled) throw new Error('CANCELLED');
+          const job = jobs[i];
+          const prefix = `正在导出 (${i + 1}/${totalJobs})：${job.filename}`;
+          const jobStartPct = 10 + (i / totalJobs) * 90;
+          const jobSpan = 90 / totalJobs;
+          const setJobProg = (subPct, stageText) => {
+            const overall = jobStartPct + (Math.max(0, Math.min(100, subPct)) / 100) * jobSpan;
+            setProgress(overall, stageText ? `${prefix}（${stageText}）` : prefix);
+          };
+
+          const cacheKey = `${job.target.id}:${job.backing ? 1 : 0}`;
+          let mixed = mixCache.get(cacheKey);
+          if (!mixed) {
+            setJobProg(5, '离线混音中…');
+            mixed = await buildChorusAudioForTarget(decodedMap, job.target, allTracks, job.backing, playbackRate);
+            mixCache.set(cacheKey, mixed);
+          }
+          if (exportCancelled) throw new Error('CANCELLED');
+
+          let blob = null;
+          let outName = job.filename;
+          if (job.format === 'mp3') {
+            setJobProg(35, '编码 MP3 音频…');
+            activeAbortCtrl = new AbortController();
+            try {
+              blob = await encodeAudioBufferToMp3(mixed.buffer, activeAbortCtrl.signal);
+            } finally {
+              activeAbortCtrl = null;
+            }
+          } else {
+            const renderer = createScoreRenderer(
+              imgs,
+              mixed.origDuration,
+              useWatermark,
+              cursorMode,
+              { includeBreath, includeNotes },
+              chorusExportCtx.grid,
+              mixed.playbackRate
+            );
+            const onVidProg = (pct, txt) => setJobProg(pct, txt.replace(/^正在/, ''));
+            if (typeof VideoEncoder === 'function' && typeof AudioEncoder === 'function' && muxerLib) {
+              try {
+                blob = await encodeWithWebCodecs(mixed.buffer, renderer, muxerLib, onVidProg);
+              } catch (e) {
+                if (e && e.message === 'CANCELLED') throw e;
+                setJobProg(20, '切换兼容模式合成视频…');
+                blob = await encodeWithMediaRecorder(mixed.buffer, renderer, onVidProg);
+              }
+            } else {
+              blob = await encodeWithMediaRecorder(mixed.buffer, renderer, onVidProg);
+            }
+            if (!singleFileHandle && !batchDirHandle && blob && /webm/i.test(blob.type || '')) {
+              outName = `${job.baseName}.webm`;
+            }
+          }
+
+          if (exportCancelled) throw new Error('CANCELLED');
+          setJobProg(98, '正在写入文件…');
+          if (batchDirHandle) {
+            await saveBlobToDirectory(blob, batchDirHandle, outName);
+          } else {
+            await saveBlob(blob, singleFileHandle, outName);
+            if (totalJobs > 1 && i < totalJobs - 1) {
+              await new Promise(r => setTimeout(r, 350));
+            }
+          }
+          completedCount++;
+          exportedNames.push(outName);
+        }
+
+        const doneMsg = totalJobs === 1
+          ? `导出完成！文件：${exportedNames[0]}`
+          : `批量导出完成（共 ${completedCount} 个文件）：${exportedNames.slice(0, 3).join('、')}${exportedNames.length > 3 ? '…' : ''}`;
+        setProgress(100, doneMsg);
+        if (typeof status === 'function') status(doneMsg);
+      } catch (e) {
+        if (e && e.message === 'CANCELLED') {
+          const msg = completedCount > 0 ? `已取消导出（已完成 ${completedCount}/${jobs.length} 项）` : '已取消导出';
+          setProgress(0, msg);
+        } else {
+          setProgress(0, '导出失败：' + (e?.message || String(e)));
+        }
+      } finally {
+        activeAbortCtrl = null;
+        exporting = false;
+        closeBtn.disabled = false;
+        cancelBtn.textContent = '取消';
+        evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"], .ev-ch-btn').forEach(i => { i.disabled = false; });
+        syncChorusExportSelectionUI();
+      }
+    }
+
     startBtn.onclick = async () => {
       if (exporting) return;
       const chorusMulti = isMultiPartChorus();
       if (chorusExportCtx && chorusExportCtx.isChorus && window.IS_TEACHER_MODE !== true) return;
 
-      const selectedChorusTracks = chorusMulti ? getSelectedChorusTracks() : [];
-      if (chorusMulti && !selectedChorusTracks.length) return;
-
-      const trackMode = eq('input[name="evTrack"]:checked')?.value || 'original';
       const cursorMode = eq('input[name="evCursorMode"]:checked')?.value || 'sweep';
       const includeBreath = !!eq('input[name="evIncludeBreath"]')?.checked;
       const includeNotes = !!eq('input[name="evIncludeNotes"]')?.checked;
       const selectedWatermark = (eq('input[name="evWatermark"]:checked')?.value || 'on') === 'on';
       const useWatermark = window.IS_TEACHER_MODE === true ? selectedWatermark : true;
 
-      let baseFilename = '';
       if (chorusMulti) {
-        const partTag = getChorusPartTag(chorusExportCtx.tracks || [], selectedChorusTracks);
-        baseFilename = `${getSongTitleForFile()}_${partTag}`;
-      } else {
-        const trackLabel = { original: '原唱', accompaniment: '纯伴奏', vocals: '纯人声' }[trackMode] || '原唱';
-        const cursorLabel = cursorMode === 'highlight' ? '小节点亮' : '移动扫色';
-        const wmLabel = useWatermark ? '有水印' : '无水印';
-        baseFilename = `${getSongTitleForFile()}-动态简谱-${trackLabel}-${cursorLabel}-${wmLabel}`;
+        const jobs = buildChorusExportJobs();
+        if (!jobs.length) return;
+        await runChorusBatchExport(jobs, { cursorMode, includeBreath, includeNotes, useWatermark });
+        return;
       }
+
+      // 单声部曲库 / 成品分离合唱：100% 保持原有单文件 MP4 导出逻辑
+      const trackMode = eq('input[name="evTrack"]:checked')?.value || 'original';
+      const trackLabel = { original: '原唱', accompaniment: '纯伴奏', vocals: '纯人声' }[trackMode] || '原唱';
+      const cursorLabel = cursorMode === 'highlight' ? '小节点亮' : '移动扫色';
+      const wmLabel = useWatermark ? '有水印' : '无水印';
+      const baseFilename = `${getSongTitleForFile()}-动态简谱-${trackLabel}-${cursorLabel}-${wmLabel}`;
       const filename = `${baseFilename}.mp4`;
 
       // Call native showSaveFilePicker synchronously inside user gesture
@@ -1659,22 +2119,19 @@
       exportCancelled = false;
       startBtn.disabled = true;
       closeBtn.disabled = true;
+      cancelBtn.textContent = '取消导出';
       evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"], .ev-ch-btn').forEach(i => { i.disabled = true; });
       if (typeof pause === 'function') pause();
-      if (chorusMulti && typeof chorusExportCtx.pauseChorus === 'function') chorusExportCtx.pauseChorus();
 
       try {
         setProgress(2, '正在加载谱面与合成引擎…');
         const [imgs, muxerLib] = await Promise.all([collectScoreImages(), loadMp4Muxer()]);
         if (exportCancelled) throw new Error('CANCELLED');
 
-        const audioBuffer = chorusMulti
-          ? await buildChorusMixedAudio(selectedChorusTracks)
-          : await buildMixedAudio(trackMode);
+        const audioBuffer = await buildMixedAudio(trackMode);
         if (exportCancelled) throw new Error('CANCELLED');
 
-        const overrideGrid = chorusMulti ? chorusExportCtx.grid : null;
-        const renderer = createScoreRenderer(imgs, audioBuffer.duration, useWatermark, cursorMode, { includeBreath, includeNotes }, overrideGrid);
+        const renderer = createScoreRenderer(imgs, audioBuffer.duration, useWatermark, cursorMode, { includeBreath, includeNotes }, null);
         let blob = null;
         if (typeof VideoEncoder === 'function' && typeof AudioEncoder === 'function' && muxerLib) {
           try {
@@ -1705,15 +2162,18 @@
       } finally {
         exporting = false;
         closeBtn.disabled = false;
+        cancelBtn.textContent = '取消';
         evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"], .ev-ch-btn').forEach(i => { i.disabled = false; });
-        if (chorusMulti) syncChorusExportSelectionUI();
-        else detectTracks().catch(() => {});
+        detectTracks().catch(() => {});
       }
     };
 
     cancelBtn.onclick = () => {
       if (exporting) {
         exportCancelled = true;
+        if (activeAbortCtrl) {
+          try { activeAbortCtrl.abort(); } catch {}
+        }
         progText.textContent = '正在取消…';
       } else {
         evDialog.close();
@@ -1721,7 +2181,13 @@
     };
     closeBtn.onclick = () => { if (!exporting) evDialog.close(); };
     evDialog.addEventListener('cancel', e => {
-      if (exporting) { e.preventDefault(); exportCancelled = true; }
+      if (exporting) {
+        e.preventDefault();
+        exportCancelled = true;
+        if (activeAbortCtrl) {
+          try { activeAbortCtrl.abort(); } catch {}
+        }
+      }
     });
 
     exportBtn.onclick = () => {
@@ -1746,8 +2212,18 @@
       if (nCb) nCb.checked = noteCount > 0;
 
       const chorusMulti = isMultiPartChorus();
+      if (titleEl) titleEl.textContent = chorusMulti ? '导出合唱音视频 (MP4 / MP3)' : '导出高清动态简谱视频 (MP4)';
+      if (formatGroup) formatGroup.hidden = !chorusMulti;
       if (soloGroup) soloGroup.hidden = chorusMulti;
       if (chorusGroup) chorusGroup.hidden = !chorusMulti;
+      if (!chorusMulti) {
+        videoOnlyGroups.forEach(g => { g.hidden = false; });
+        startBtn.textContent = '选择保存位置并开始生成';
+      } else {
+        if (fmtMp4Cb) fmtMp4Cb.checked = true;
+        if (fmtMp3Cb) fmtMp3Cb.checked = false;
+        if (backingCb) backingCb.checked = false;
+      }
 
       evDialog.showModal();
       if (chorusMulti) setupChorusTrackPicker();

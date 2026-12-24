@@ -1167,7 +1167,8 @@ body.is-readonly [data-ev-wm-readonly]{display:block!important}
 .ev-ch-btn:hover:not(:disabled){border-color:#9fc4b5;background:#f4fbf8}
 .ev-ch-btn.is-active{background:#1f7a63;border-color:#1f7a63;color:#fff}
 .ev-ch-btn:disabled{opacity:.5;cursor:not-allowed}
-.ev-chorus-checks{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:6px}
+.ev-chorus-checks,.ev-format-checks{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:6px}
+.ev-backing-toggle{margin:6px 0 2px;padding:6px 10px;border-radius:8px;background:#fff;border:1px solid #e2e8f0}
 .ev-ch-check{
   display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:10px;
   border:1.5px solid #cbd5e1;background:#fff;font-size:13px;font-weight:600;color:#1e293b;

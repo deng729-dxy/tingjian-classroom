@@ -63,6 +63,62 @@
       ],
       "studioAudioSrc": "part-1.m4a",
       "created": 1797867656594
+    },
+    {
+      "id": "chorus-1798023252383",
+      "title": "游击队歌二声部",
+      "subtitle": "2声部合唱",
+      "choralMode": "multi_part",
+      "base": "chorus/chorus-1798023252383/",
+      "pages": [
+        "page-1.jpg"
+      ],
+      "pdfSrc": "score.pdf",
+      "timelineSrc": "grid-timeline.json",
+      "accompanimentUrl": "",
+      "parts": [
+        {
+          "id": "part-1",
+          "name": "一声部",
+          "audioUrl": "part-1.m4a",
+          "inputMode": "piano",
+          "sourceType": "piano_synth",
+          "key": "1=F",
+          "bpm": 112
+        },
+        {
+          "id": "part-2",
+          "name": "二声部",
+          "audioUrl": "part-2.m4a",
+          "inputMode": "piano",
+          "sourceType": "piano_synth",
+          "key": "1=F",
+          "bpm": 112
+        }
+      ],
+      "studioAudioSrc": "part-1.m4a",
+      "mediaRevision": 1798023274333,
+      "materialUpdatedAt": 1798023274333,
+      "created": 1798023252391
+    },
+    {
+      "id": "chorus-1798029364669",
+      "title": "音乐舞蹈史诗游击队歌",
+      "subtitle": "成品分离 · 合唱",
+      "choralMode": "full_split",
+      "splitSource": "auto_split",
+      "base": "chorus/chorus-1798029364669/",
+      "pages": [
+        "page-1.jpg"
+      ],
+      "pdfSrc": "score.pdf",
+      "timelineSrc": "grid-timeline.json",
+      "accompanimentUrl": "accompaniment.m4a",
+      "vocalsUrl": "vocals.m4a",
+      "studioAudioSrc": "accompaniment.m4a",
+      "mediaRevision": 1798029375067,
+      "materialUpdatedAt": 1798029375067,
+      "created": 1798029364671
     }
   ]
 }

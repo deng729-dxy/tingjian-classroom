@@ -859,7 +859,10 @@
     barEl.hidden = !on;
     const exportBtn = document.getElementById('exportVideoBtn');
     const pdfLink = document.querySelector('header.song-header a');
-    if (exportBtn) exportBtn.hidden = on ? !isTeacher() : false;
+    if (exportBtn) {
+      exportBtn.hidden = on ? !isTeacher() : false;
+      exportBtn.textContent = on ? '导出音视频' : '导出视频';
+    }
     if (pdfLink) {
       if (on) {
         if (song?.pdfSrc) {
@@ -920,6 +923,7 @@
         isAccompaniment: !!tr.isAccompaniment,
       })),
       enabledIds: st.tracks.filter(tr => !!st.enabled.get(tr.id)).map(tr => tr.id),
+      rate: Number(st.rate) || 1,
       pauseChorus: () => pausePlayback(),
     };
   };
