@@ -132,6 +132,13 @@
           <option value="vocals">听导唱</option>
           <option value="accompaniment">听纯伴奏</option>
         </select>
+        <div class="gs-offset-ctrl" data-gs-offset-wrap title="人声对齐微调（-500ms ~ +500ms，正值人声提前，负值人声延后；按住 Shift 步进 50ms）">
+          <span class="gs-offset-lbl">人声微调</span>
+          <button type="button" class="gs-btn gs-offset-btn" data-gs-offset-dec title="人声延后 10ms">−</button>
+          <output class="gs-offset-val" data-gs-offset-val>0ms</output>
+          <button type="button" class="gs-btn gs-offset-btn" data-gs-offset-inc title="人声提前 10ms">＋</button>
+          <button type="button" class="gs-btn gs-offset-reset" data-gs-offset-reset title="一键归零" disabled>归零</button>
+        </div>
       </footer>
     </div>
     <audio preload="auto" data-gs-audio hidden></audio>
@@ -142,8 +149,44 @@
   const q = sel => dialog.querySelector(sel);
   const audio = q('[data-gs-audio]');
   const audioVoc = q('[data-gs-audio-voc]');
+  audio.crossOrigin = 'anonymous';
+  audioVoc.crossOrigin = 'anonymous';
   const scrollEl = q('[data-gs-scroll]');
   const pagesStackEl = q('[data-gs-pages]');
+
+  let gsAudioCtx = null;
+  let gsGains = null;
+  function ensureGsAudioCtx() {
+    if (gsAudioCtx) {
+      if (gsAudioCtx.state === 'suspended') gsAudioCtx.resume().catch(() => {});
+      return;
+    }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try { gsAudioCtx = new AC({ latencyHint: 'playback' }); }
+      catch { gsAudioCtx = new AC(); }
+      const comp = gsAudioCtx.createDynamicsCompressor();
+      comp.threshold.value = -6;
+      comp.knee.value = 12;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.14;
+      const master = gsAudioCtx.createGain();
+      master.gain.value = 0.92;
+      comp.connect(master);
+      master.connect(gsAudioCtx.destination);
+      gsGains = [audio, audioVoc].map(a => {
+        const g = gsAudioCtx.createGain();
+        gsAudioCtx.createMediaElementSource(a).connect(g).connect(comp);
+        return g;
+      });
+      if (gsAudioCtx.state === 'suspended') gsAudioCtx.resume().catch(() => {});
+    } catch {
+      gsAudioCtx = null;
+      gsGains = null;
+    }
+  }
 
   const st = {
     open: false,
@@ -163,12 +206,30 @@
     batchNotice: null, // { kind: 'ok' | 'warn', text: string }
     nextLineId: 1,
     playing: false,
+    vocalOffsetMs: 0,
+    scrubbing: false,
+    scrubResume: false,
+    scrubTime: null,
+    seekEpoch: 0,
     lastScrolledKey: '',
     activeTlIdx: -1,
+    previewNorm: null,
+    lastPreviewKey: '',
+    activePreviewSweepEl: null,
+    measureDomById: new Map(),
+    rafId: 0,
+    lastClockText: '',
+    lastClockAt: 0,
+    ownedBlobs: [],
+    audioLoadSeq: 0,
+    loadedAccOrigin: '',
+    loadedVocOrigin: '',
     zoom: 1,
     baseWidth: 880,
     panelWidth: 350,
   };
+  const gsClockEl = q('[data-gs-clock]');
+  const gsNowEl = q('[data-gs-now]');
 
   function getPage(idx) {
     return st.pages[idx] || null;
@@ -500,6 +561,9 @@
   }
 
   function renderAll() {
+    st.previewNorm = null;
+    st.lastPreviewKey = '';
+    st.measureDomById.clear();
     const seqMap = new Map();
     st.timeline.forEach(item => {
       if (!seqMap.has(item.measureId)) seqMap.set(item.measureId, []);
@@ -571,6 +635,7 @@
           box.append(sw);
         }
         box.onclick = e => { if (st.step !== 2) return; e.stopPropagation(); onMeasureClick(m); };
+        st.measureDomById.set(m.id, box);
         measuresEl.append(box);
       }
       metaEl.textContent = pMs.length
@@ -647,13 +712,52 @@
     });
   }
 
+  function refreshTimingUI() {
+    st.previewNorm = null;
+    st.lastPreviewKey = '';
+    if (st.measureDomById.size !== st.measures.length) {
+      renderAll();
+      return;
+    }
+    const seqMap = new Map();
+    st.timeline.forEach(item => {
+      if (!seqMap.has(item.measureId)) seqMap.set(item.measureId, []);
+      seqMap.get(item.measureId).push(item.seq);
+    });
+    for (const m of st.measures) {
+      const box = st.measureDomById.get(m.id);
+      if (!box) continue;
+      const seqs = seqMap.get(m.id) || [];
+      const isBatch = !!(st.batchPending && st.batchPending.measureId === m.id);
+      box.classList.toggle('is-timed', seqs.length > 0);
+      box.classList.toggle('is-batch-start', isBatch);
+      let sw = box.querySelector('.gs-mseqs');
+      if (seqs.length) {
+        const key = seqs.join(',');
+        if (!sw) {
+          sw = document.createElement('div');
+          sw.className = 'gs-mseqs';
+          box.append(sw);
+        }
+        if (sw.dataset.seqKey !== key) {
+          sw.dataset.seqKey = key;
+          sw.replaceChildren();
+          seqs.forEach(s => { const c = document.createElement('span'); c.className = 'gs-chip'; c.textContent = '#' + s; sw.append(c); });
+        }
+      } else if (sw) {
+        sw.remove();
+      }
+    }
+    renderTimelineList();
+  }
+
   function onMeasureClick(m) {
     const t = r3(audio.currentTime || 0);
     if (!st.batchMode) {
       pushUndo();
       st.timeline.push({ seq: st.timeline.length + 1, measureId: m.id, startTime: t, endTime: null });
       syncEnds();
-      renderAll();
+      refreshTimingUI();
       setStatus(`已标注 #${st.timeline.length} → 第 ${m.id} 小节（${fmt(t)}）`);
       return;
     }
@@ -662,7 +766,7 @@
     if (!st.batchPending) {
       st.batchNotice = null;
       st.batchPending = { measureId: m.id, startTime: t };
-      renderAll();
+      refreshTimingUI();
       setStatus(`【批量第 2 步】已锁定起点：第 ${m.id} 小节 (${fmt(t)})，请到终点小节刚响起时点击终点`);
       return;
     }
@@ -711,7 +815,7 @@
       st.batchNotice = { kind: 'ok', text: okMsg };
       setStatus(okMsg);
     }
-    renderAll();
+    refreshTimingUI();
   }
 
   function scrollToMeasure(m, behavior) {
@@ -775,7 +879,7 @@
       del.className = 'gs-del';
       del.textContent = '×';
       del.title = '删除此条';
-      del.onclick = () => { pushUndo(); st.timeline.splice(i, 1); syncEnds(); renderAll(); };
+      del.onclick = () => { pushUndo(); st.timeline.splice(i, 1); syncEnds(); refreshTimingUI(); };
 
       row.append(seqEl, textEl, del);
       list.append(row);
@@ -783,32 +887,59 @@
   }
 
   function hideAllSweeps() {
+    if (st.activePreviewSweepEl) {
+      st.activePreviewSweepEl.hidden = true;
+      st.activePreviewSweepEl = null;
+    }
     st.pages.forEach(p => { if (p.dom?.sweepEl) p.dom.sweepEl.hidden = true; });
+    st.lastPreviewKey = '';
+  }
+
+  function getPreviewNorm() {
+    if (!st.previewNorm) {
+      st.previewNorm = GridSweepEngine.normalize(buildPayload());
+    }
+    return st.previewNorm;
   }
 
   function renderPreview(t) {
-    if (st.step !== 3 || !st.timeline.length) { hideAllSweeps(); return; }
-    const norm = GridSweepEngine.normalize(buildPayload());
+    if (st.step !== 3 || !st.timeline.length) {
+      if (st.lastPreviewKey !== '') hideAllSweeps();
+      return;
+    }
+    const norm = getPreviewNorm();
     const cur = GridSweepEngine.stateAt(norm, t, audio.duration);
-    if (!cur) { hideAllSweeps(); q('[data-gs-now]').textContent = '当前播放小节：—'; return; }
+    if (!cur) {
+      if (st.lastPreviewKey !== 'none') {
+        hideAllSweeps();
+        st.lastPreviewKey = 'none';
+        if (gsNowEl) gsNowEl.textContent = '当前播放小节：—';
+      }
+      return;
+    }
     const pIdx = Number.isInteger(cur.pageIndex) ? cur.pageIndex : 0;
     const isHighlight = st.cursorMode === 'highlight';
-    st.pages.forEach(p => {
-      if (!p.dom?.sweepEl) return;
-      if (p.pageIndex === pIdx) {
-        p.dom.sweepEl.classList.toggle('is-highlight-mode', isHighlight);
-        p.dom.sweepEl.style.left = (cur.x1 * 100) + '%';
-        p.dom.sweepEl.style.top = (cur.y1 * 100) + '%';
-        p.dom.sweepEl.style.height = ((cur.y2 - cur.y1) * 100) + '%';
-        p.dom.sweepEl.style.width = ((isHighlight ? (cur.x2 - cur.x1) : cur.width) * 100) + '%';
-        p.dom.sweepEl.hidden = false;
-      } else {
-        p.dom.sweepEl.hidden = true;
+    const previewKey = `${cur.index}:${pIdx}:${isHighlight ? 'h' : 's'}`;
+    if (previewKey !== st.lastPreviewKey || !st.activePreviewSweepEl || !st.activePreviewSweepEl.isConnected) {
+      const targetSweep = st.pages[pIdx]?.dom?.sweepEl || null;
+      if (st.activePreviewSweepEl && st.activePreviewSweepEl !== targetSweep) {
+        st.activePreviewSweepEl.hidden = true;
       }
-    });
+      if (!targetSweep) return;
+      targetSweep.classList.toggle('is-highlight-mode', isHighlight);
+      targetSweep.style.left = (cur.x1 * 100) + '%';
+      targetSweep.style.top = (cur.y1 * 100) + '%';
+      targetSweep.style.height = ((cur.y2 - cur.y1) * 100) + '%';
+      targetSweep.style.width = ((isHighlight ? (cur.x2 - cur.x1) : cur.width) * 100) + '%';
+      targetSweep.hidden = false;
+      st.activePreviewSweepEl = targetSweep;
+      st.lastPreviewKey = previewKey;
+    } else if (!isHighlight) {
+      st.activePreviewSweepEl.style.width = (cur.width * 100) + '%';
+    }
     if (cur.index !== st.activeTlIdx) {
       st.activeTlIdx = cur.index;
-      q('[data-gs-now]').textContent = `当前播放：#${cur.seq} · 第 ${pIdx + 1} 页小节 ${cur.measureId}（第 ${cur.row + 1} 行，${fmt(cur.startTime)}—${fmt(cur.endTime)}）`;
+      if (gsNowEl) gsNowEl.textContent = `当前播放：#${cur.seq} · 第 ${pIdx + 1} 页小节 ${cur.measureId}（第 ${cur.row + 1} 行，${fmt(cur.startTime)}—${fmt(cur.endTime)}）`;
     }
     const rowKey = `${pIdx}:${cur.row}`;
     if (rowKey !== st.lastScrolledKey) {
@@ -817,15 +948,42 @@
     }
   }
 
-  function raf() {
-    if (st.open && audio.src && Number.isFinite(audio.duration) && audio.duration > 0) {
-      const t = audio.currentTime || 0;
-      if (st.playing) { q('[data-gs-seek]').value = t; q('[data-gs-clock]').textContent = `${fmt(t)} / ${fmt(audio.duration)}`; }
-      if (st.step === 3) renderPreview(t);
+  function raf(now) {
+    if (!st.open) {
+      st.rafId = 0;
+      return;
     }
-    requestAnimationFrame(raf);
+    if (audio.src && Number.isFinite(audio.duration) && audio.duration > 0) {
+      if (!st.scrubbing) {
+        const t = audio.currentTime || 0;
+        if (st.playing && t >= audio.duration - 0.02) {
+          pauseBoth();
+        } else {
+          const clockInterval = st.step === 3 ? 66 : 100;
+          if (st.playing && (!st.lastClockAt || now - st.lastClockAt >= clockInterval)) {
+            st.lastClockAt = now;
+            gsSeekEl.value = t;
+            const txt = `${fmt(t)} / ${fmt(audio.duration)}`;
+            if (txt !== st.lastClockText) {
+              st.lastClockText = txt;
+              if (gsClockEl) gsClockEl.textContent = txt;
+            }
+          }
+          if (st.step === 3) renderPreview(t);
+        }
+      }
+    }
+    st.rafId = requestAnimationFrame(raf);
   }
-  requestAnimationFrame(raf);
+  function startRaf() {
+    if (!st.rafId) st.rafId = requestAnimationFrame(raf);
+  }
+  function stopRaf() {
+    if (st.rafId) {
+      cancelAnimationFrame(st.rafId);
+      st.rafId = 0;
+    }
+  }
 
   function switchStep(n) {
     st.step = n;
@@ -871,83 +1029,145 @@
     if (!st.timeline.length) return;
     const last = st.timeline[st.timeline.length - 1], t = r3(audio.currentTime || 0);
     if (t <= last.startTime) { setStatus('结束时间必须大于最后一条起点时间'); return; }
-    pushUndo(); last.endTime = t; renderAll(); setStatus(`已记录末尾结束时间：${fmt(t)}`);
+    pushUndo(); last.endTime = t; refreshTimingUI(); setStatus(`已记录末尾结束时间：${fmt(t)}`);
   };
   q('[data-gs-undo]').onclick = () => {
     if (!st.undoStack.length) return;
     st.timeline = st.undoStack.pop();
     st.batchPending = null;
     st.batchNotice = null;
-    renderAll();
+    refreshTimingUI();
     setStatus('已撤销上一步标注');
   };
   q('[data-gs-cleartl]').onclick = () => {
     if (!window.confirm('确认清空全部时间标注？')) return;
-    pushUndo(); st.timeline = []; st.batchPending = null; st.batchNotice = null; renderAll();
+    pushUndo(); st.timeline = []; st.batchPending = null; st.batchNotice = null; refreshTimingUI();
   };
   q('[data-gs-fromstart]').onclick = () => {
     const firstT = st.timeline.length ? Math.max(0, st.timeline[0].startTime - 0.5) : 0;
     st.lastScrolledKey = '';
-    seekBoth(firstT);
-    playBoth();
+    gsSeek(firstT, true);
   };
 
   audio.preservesPitch = true;
   audioVoc.preservesPitch = true;
+  const gsSync = new DualTrackSeek([audio, audioVoc], { hardThresholdSec: 0.25, hardCooldownMs: 5000 });
 
-  function applyTrackMode(mode) {
-    if (mode === 'vocals') {
-      audio.muted = true;
-      audioVoc.muted = false;
-      audioVoc.volume = 1.0;
-    } else if (mode === 'accompaniment') {
-      audio.muted = false;
-      audio.volume = 1.0;
-      audioVoc.muted = true;
-    } else {
-      // 'reference': 合成原唱合轨（伴奏 + 导唱双轨即时合声，100% 曲目可用且复用主站缓存零延迟）
-      audio.muted = false;
-      audio.volume = 1.0;
-      audioVoc.muted = false;
-      audioVoc.volume = 0.85;
+  function clampVocalOffsetMs(ms) {
+    const n = Number(ms);
+    return Number.isFinite(n) ? Math.max(-500, Math.min(500, Math.round(n))) : 0;
+  }
+
+  function setVocalOffsetMs(ms, liveSnap) {
+    st.vocalOffsetMs = clampVocalOffsetMs(ms);
+    gsSync.setVocalOffsetMs(st.vocalOffsetMs);
+    const valEl = q('[data-gs-offset-val]');
+    const resetBtn = q('[data-gs-offset-reset]');
+    if (valEl) valEl.textContent = (st.vocalOffsetMs > 0 ? '+' : '') + st.vocalOffsetMs + 'ms';
+    if (resetBtn) resetBtn.disabled = st.vocalOffsetMs === 0;
+    if (liveSnap) {
+      gsSync.snapSlaveNow();
+      setStatus(st.vocalOffsetMs === 0
+        ? '人声微调已归零 (0ms)'
+        : `人声微调：${st.vocalOffsetMs > 0 ? '+' : ''}${st.vocalOffsetMs}ms（${st.vocalOffsetMs > 0 ? '导唱提前' : '导唱延后'}，实时生效）`);
     }
   }
 
-  function syncVocTime(force) {
-    if (audioVoc.readyState < 1) return;
-    const t = audio.currentTime || 0;
-    if (force || Math.abs((audioVoc.currentTime || 0) - t) > 0.12) {
-      try { audioVoc.currentTime = Math.min(audioVoc.duration || t, Math.max(0, t)); } catch {}
+  q('[data-gs-offset-dec]')?.addEventListener('click', e => {
+    setVocalOffsetMs(st.vocalOffsetMs - (e.shiftKey ? 50 : 10), true);
+  });
+  q('[data-gs-offset-inc]')?.addEventListener('click', e => {
+    setVocalOffsetMs(st.vocalOffsetMs + (e.shiftKey ? 50 : 10), true);
+  });
+  q('[data-gs-offset-reset]')?.addEventListener('click', () => {
+    setVocalOffsetMs(0, true);
+  });
+
+  function applyTrackMode(mode) {
+    let accVol = 1.0, vocVol = 0.85, accMuted = false, vocMuted = false;
+    if (mode === 'vocals') {
+      accMuted = true; accVol = 0; vocMuted = false; vocVol = 1.0;
+    } else if (mode === 'accompaniment') {
+      accMuted = false; accVol = 1.0; vocMuted = true; vocVol = 0;
+    } else {
+      // 'reference': 合成原唱合轨（伴奏 + 导唱双轨即时合声，经过防削波限幅器输出）
+      accMuted = false; accVol = 0.9; vocMuted = false; vocVol = 0.8;
+    }
+    audio.muted = accMuted;
+    audioVoc.muted = vocMuted;
+    if (gsGains && gsAudioCtx) {
+      audio.volume = 1.0;
+      audioVoc.volume = 1.0;
+      gsGains[0].gain.setTargetAtTime(accVol, gsAudioCtx.currentTime, 0.015);
+      gsGains[1].gain.setTargetAtTime(vocVol, gsAudioCtx.currentTime, 0.015);
+    } else {
+      audio.volume = accMuted ? 0 : accVol;
+      audioVoc.volume = vocMuted ? 0 : vocVol;
     }
   }
 
   const isSingleTrackChorus = () => !!(st.song?.isChorus && st.song?.choralMode !== 'full_split');
 
-  function playBoth() {
-    if (isSingleTrackChorus()) {
-      audio.play().catch(() => {});
-      return;
-    }
-    syncVocTime(true);
-    audio.play().catch(() => {});
-    audioVoc.play().catch(() => {});
+  function setGsPlayBtn(isPlaying) {
+    st.playing = !!isPlaying;
+    q('[data-gs-play]').textContent = st.playing ? 'Ⅱ 暂停 (Space)' : '▶ 播放 (Space)';
+    if (st.playing) gsSync.startDriftMonitor(1000);
+    else gsSync.stopDriftMonitor();
   }
 
   function pauseBoth() {
+    st.seekEpoch++;
+    gsSync.stopDriftMonitor();
+    gsSync.cancel();
     audio.pause();
     audioVoc.pause();
+    setGsPlayBtn(false);
   }
 
-  function seekBoth(targetTime) {
-    if (!Number.isFinite(audio.duration)) return;
-    const t = Math.max(0, Math.min(audio.duration, targetTime));
-    audio.currentTime = t;
-    if (audioVoc.readyState >= 1) {
-      try { audioVoc.currentTime = Math.min(audioVoc.duration || t, t); } catch {}
-    }
+  async function gsSeek(targetTime, resume) {
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return false;
+    const epoch = ++st.seekEpoch;
+    const t = Math.max(0, Math.min(audio.duration, Number.isFinite(targetTime) ? targetTime : 0));
+    audio.pause();
+    audioVoc.pause();
+    setGsPlayBtn(false);
     q('[data-gs-seek]').value = t;
     q('[data-gs-clock]').textContent = `${fmt(t)} / ${fmt(audio.duration)}`;
     if (st.step === 3) renderPreview(t);
+    try {
+      const done = await gsSync.seek(t, !!resume);
+      if (done && epoch === st.seekEpoch) {
+        setGsPlayBtn(!!resume);
+        const cur = audio.currentTime || t;
+        q('[data-gs-seek]').value = cur;
+        q('[data-gs-clock]').textContent = `${fmt(cur)} / ${fmt(audio.duration)}`;
+        if (st.step === 3) renderPreview(cur);
+        return true;
+      }
+      return false;
+    } catch (err) {
+      if (epoch === st.seekEpoch) {
+        pauseBoth();
+        setStatus('双轨同步缓冲中：' + (err?.message || '请稍后重试'));
+      }
+      return false;
+    }
+  }
+
+  function playBoth() {
+    if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    ensureGsAudioCtx();
+    applyTrackMode(q('[data-gs-track]')?.value || 'reference');
+    const rate = Number(dialog.querySelector('[data-gs-speed].speed-on')?.dataset.gsSpeed) || 1;
+    audio.preservesPitch = true; audio.playbackRate = rate;
+    audioVoc.preservesPitch = true; audioVoc.playbackRate = rate;
+    const cur = audio.currentTime || 0;
+    const target = cur >= audio.duration - 0.05 ? 0 : cur;
+    gsSeek(target, true);
+  }
+
+  function seekBoth(targetTime) {
+    gsSeek(targetTime, st.playing);
   }
 
   function enableAudioControls() {
@@ -959,46 +1179,76 @@
   }
 
   audio.onloadedmetadata = enableAudioControls;
-  audioVoc.onloadedmetadata = () => {
-    if (st.playing && audioVoc.paused) {
-      syncVocTime(true);
-      audioVoc.play().catch(() => {});
-    }
+  audioVoc.onerror = () => {
+    if (isSingleTrackChorus()) return;
+    audioVoc.dataset.inactive = '1';
+    audioVoc.removeAttribute('src');
+    const offsetWrap = q('[data-gs-offset-wrap]');
+    if (offsetWrap) offsetWrap.hidden = true;
+    const trackSel = q('[data-gs-track]');
+    if (trackSel) trackSel.hidden = true;
+    audio.muted = false;
+    audio.volume = 1.0;
+    enableAudioControls();
   };
-  audio.onplay = () => {
-    st.playing = true;
-    q('[data-gs-play]').textContent = 'Ⅱ 暂停 (Space)';
-    if (!isSingleTrackChorus() && audioVoc.paused && audioVoc.readyState >= 1) {
-      syncVocTime(true);
-      audioVoc.play().catch(() => {});
-    }
+  audio.onended = () => {
+    pauseBoth();
   };
-  audio.onpause = audio.onended = () => {
-    st.playing = false;
-    audioVoc.pause();
-    q('[data-gs-play]').textContent = '▶ 播放 (Space)';
+
+  const togglePlay = () => {
+    if (gsSync.busy) { pauseBoth(); return; }
+    if (st.playing || !audio.paused) pauseBoth();
+    else playBoth();
   };
-  const togglePlay = () => { if (audio.paused) playBoth(); else pauseBoth(); };
-  const jump = d => { if (!Number.isFinite(audio.duration)) return; seekBoth((audio.currentTime || 0) + d); };
+  const jump = d => { if (!Number.isFinite(audio.duration)) return; gsSeek((audio.currentTime || 0) + d, st.playing); };
   q('[data-gs-play]').onclick = togglePlay;
   q('[data-gs-back]').onclick = () => jump(-2);
   q('[data-gs-fwd]').onclick = () => jump(3);
-  q('[data-gs-seek]').oninput = e => { seekBoth(Number(e.target.value)); };
+
+  const gsSeekEl = q('[data-gs-seek]');
+  function beginGsScrub() {
+    if (st.scrubbing) return;
+    st.scrubbing = true;
+    st.scrubResume = st.playing || !audio.paused;
+    pauseBoth();
+    st.scrubTime = audio.currentTime || 0;
+  }
+  function previewGsScrub(t) {
+    const dur = audio.duration || 0;
+    st.scrubTime = Math.max(0, Math.min(dur, t));
+    q('[data-gs-clock]').textContent = `${fmt(st.scrubTime)} / ${fmt(dur)}`;
+    if (st.step === 3) renderPreview(st.scrubTime);
+  }
+  function endGsScrub() {
+    if (!st.scrubbing) return;
+    const t = st.scrubTime ?? Number(gsSeekEl.value) ?? 0;
+    const resume = st.scrubResume;
+    st.scrubbing = false;
+    st.scrubTime = null;
+    gsSeek(t, resume);
+  }
+  gsSeekEl.onpointerdown = beginGsScrub;
+  gsSeekEl.oninput = e => { if (!st.scrubbing) beginGsScrub(); previewGsScrub(Number(e.target.value)); };
+  gsSeekEl.onchange = endGsScrub;
+  gsSeekEl.onpointerup = endGsScrub;
+  gsSeekEl.onpointercancel = endGsScrub;
+  gsSeekEl.onkeyup = endGsScrub;
+
   dialog.querySelectorAll('[data-gs-speed]').forEach(b => {
     b.onclick = () => {
       const rate = Number(b.dataset.gsSpeed);
-      audio.preservesPitch = true; audio.playbackRate = rate;
-      audioVoc.preservesPitch = true; audioVoc.playbackRate = rate;
       dialog.querySelectorAll('[data-gs-speed]').forEach(x => x.classList.toggle('speed-on', x === b));
+      gsSync.setPlaybackRate(rate, st.playing).catch(() => {});
     };
   });
   q('[data-gs-track]').onchange = e => {
     applyTrackMode(e.target.value);
-    if (st.playing) syncVocTime(false);
+    if (!gsSync.busy) gsSync.snapSlaveNow();
   };
 
   function setStudioCursorMode(mode) {
     st.cursorMode = mode === 'highlight' ? 'highlight' : 'sweep';
+    st.lastPreviewKey = '';
     dialog.querySelectorAll('[data-gs-cm]').forEach(b => {
       b.classList.toggle('is-active', b.dataset.gsCm === st.cursorMode);
     });
@@ -1013,6 +1263,7 @@
       version: 2,
       coordinateMode: 'per_page_normalized_0_1',
       cursorMode: st.cursorMode,
+      vocalOffsetMs: st.vocalOffsetMs || 0,
       savedAt: Date.now(),
       images: st.pages.map(p => p.name),
       pages: st.pages.map((p, idx) => ({
@@ -1082,6 +1333,7 @@
     })) : [];
     syncEnds();
     setStudioCursorMode(data.cursorMode === 'highlight' ? 'highlight' : 'sweep');
+    setVocalOffsetMs(data.vocalOffsetMs || 0, false);
   }
 
   async function importJsonFile(file) {
@@ -1156,13 +1408,50 @@
     }
   };
 
+  function revokeGsOwnedBlobs() {
+    while (st.ownedBlobs.length) {
+      try { URL.revokeObjectURL(st.ownedBlobs.pop()); } catch {}
+    }
+  }
+  async function resolveGsAudioBlob(url) {
+    if (!url) return '';
+    if (typeof window.tjGetPreloadedBlob === 'function') {
+      const hit = window.tjGetPreloadedBlob(url);
+      if (hit) return hit;
+    }
+    if (typeof window.tjPreloadAudioBlob === 'function') {
+      const pre = await window.tjPreloadAudioBlob(url);
+      if (pre) return pre;
+    }
+    try {
+      if (new URL(url, location.href).origin === location.origin) {
+        const r = await fetch(url);
+        if (r.ok) {
+          const obj = URL.createObjectURL(await r.blob());
+          st.ownedBlobs.push(obj);
+          return obj;
+        }
+      }
+    } catch {}
+    return url;
+  }
+
+  function isSrcStillValid(el, originUrl) {
+    const cur = el.getAttribute('src') || '';
+    if (!cur) return false;
+    if (!cur.startsWith('blob:')) return true;
+    if (st.ownedBlobs.includes(cur)) return true;
+    return typeof window.tjGetPreloadedBlob === 'function' && window.tjGetPreloadedBlob(originUrl) === cur;
+  }
+
   function closeStudio() {
     pauseBoth();
     st.open = false;
+    stopRaf();
     dialog.close();
   }
   q('[data-gs-close]').onclick = closeStudio;
-  dialog.addEventListener('close', () => { pauseBoth(); st.open = false; });
+  dialog.addEventListener('close', () => { pauseBoth(); st.open = false; stopRaf(); });
 
   dialog.addEventListener('cancel', e => {
     if (st.step === 2 && st.batchMode && st.batchPending) {
@@ -1223,48 +1512,74 @@
     const isSingleChorus = isChorus && song.choralMode !== 'full_split';
     const revSuffix = song.mediaRevision ? '?v=' + encodeURIComponent(song.mediaRevision) : '';
     const trackSel = q('[data-gs-track]');
+    const offsetWrap = q('[data-gs-offset-wrap]');
+    st.scrubbing = false;
+    st.scrubTime = null;
+    setVocalOffsetMs(0, false);
 
+    const loadSeq = ++st.audioLoadSeq;
     if (isSingleChorus) {
       // 多声部合唱曲单轨试听：优先总伴奏/合奏轨，兜底首个已上传声部
       const fallbackPartSrc = Array.isArray(song.parts) ? (song.parts.find(p => p?.audioUrl)?.audioUrl || '') : '';
       const rawAudioSrc = song.studioAudioSrc || song.accompanimentUrl || fallbackPartSrc || song.tracks?.[0]?.src || '';
       const chorusAudioUrl = rawAudioSrc ? (st.base + rawAudioSrc) : '';
       if (trackSel) trackSel.hidden = true;
+      if (offsetWrap) offsetWrap.hidden = true;
       audio.muted = false;
       audio.volume = 1.0;
       audioVoc.pause();
+      audioVoc.dataset.inactive = '1';
       audioVoc.removeAttribute('src');
       audioVoc.muted = true;
       if (!chorusAudioUrl) {
         pauseBoth();
+        revokeGsOwnedBlobs();
+        st.loadedAccOrigin = '';
+        st.loadedVocOrigin = '';
         audio.removeAttribute('src');
         q('[data-gs-seek]').disabled = q('[data-gs-play]').disabled = q('[data-gs-back]').disabled = q('[data-gs-fwd]').disabled = true;
-      } else if (audio.getAttribute('src') === chorusAudioUrl && audio.readyState >= 1) {
+      } else if (st.loadedAccOrigin === chorusAudioUrl && isSrcStillValid(audio, chorusAudioUrl) && audio.readyState >= 1) {
         pauseBoth();
-        seekBoth(0);
+        gsSeek(0, false);
         enableAudioControls();
       } else {
+        pauseBoth();
+        revokeGsOwnedBlobs();
+        st.loadedAccOrigin = chorusAudioUrl;
+        st.loadedVocOrigin = '';
         q('[data-gs-seek]').disabled = q('[data-gs-play]').disabled = q('[data-gs-back]').disabled = q('[data-gs-fwd]').disabled = true;
-        audio.src = chorusAudioUrl;
-        audio.load();
+        resolveGsAudioBlob(chorusAudioUrl).then(resolved => {
+          if (loadSeq !== st.audioLoadSeq) return;
+          audio.src = resolved || chorusAudioUrl;
+          audio.load();
+        });
       }
     } else {
       if (trackSel) trackSel.hidden = false;
+      if (offsetWrap) offsetWrap.hidden = false;
+      delete audioVoc.dataset.inactive;
       const accUrl = st.base + (song.accompanimentUrl || 'accompaniment.m4a') + revSuffix;
       const vocUrl = st.base + (song.vocalsUrl || 'vocals.m4a') + revSuffix;
       q('[data-gs-track]').value = 'reference';
       applyTrackMode('reference');
-      const sameTrack = audio.getAttribute('src') === accUrl && audioVoc.getAttribute('src') === vocUrl;
+      const sameTrack = st.loadedAccOrigin === accUrl && st.loadedVocOrigin === vocUrl && isSrcStillValid(audio, accUrl) && isSrcStillValid(audioVoc, vocUrl);
       if (sameTrack && audio.readyState >= 1) {
         pauseBoth();
-        seekBoth(0);
+        gsSeek(0, false);
         enableAudioControls();
       } else {
+        pauseBoth();
+        revokeGsOwnedBlobs();
+        st.loadedAccOrigin = accUrl;
+        st.loadedVocOrigin = vocUrl;
         q('[data-gs-seek]').disabled = q('[data-gs-play]').disabled = q('[data-gs-back]').disabled = q('[data-gs-fwd]').disabled = true;
-        audio.src = accUrl;
-        audioVoc.src = vocUrl;
-        audio.load();
-        audioVoc.load();
+        Promise.all([resolveGsAudioBlob(accUrl), resolveGsAudioBlob(vocUrl)]).then(([accResolved, vocResolved]) => {
+          if (loadSeq !== st.audioLoadSeq) return;
+          audio.src = accResolved || accUrl;
+          audioVoc.src = vocResolved || vocUrl;
+          audio.load();
+          audioVoc.load();
+        });
       }
     }
 
@@ -1313,6 +1628,7 @@
     st.open = true;
     panelEl.style.width = st.panelWidth + 'px';
     dialog.showModal();
+    startRaf();
     requestAnimationFrame(() => {
       st.baseWidth = Math.min(920, Math.max(360, scrollEl.clientWidth - 48));
       applyZoom(1);

@@ -11,7 +11,7 @@
 
   const isTeacher = () => window.IS_TEACHER_MODE === true && document.body.classList.contains('teacher-mode');
 
-  // 1. 侧边栏独立「合唱专栏」分组 + 仅教师端可见「＋ 导入合唱曲目」按钮
+  // 1. 合唱曲目接入统一侧边栏（保留兼容隐藏节点）
   const groupEl = document.createElement('div');
   groupEl.className = 'chorus-sidebar-group';
   groupEl.hidden = true;
@@ -20,18 +20,28 @@
     <button type="button" id="chorusImportBtn" class="import-button chorus-import-btn teacher-only" hidden>＋ 导入合唱曲目</button>
     <div class="chorus-list" data-chorus-list></div>
   `;
-  sidebar.append(groupEl);
   const chorusListEl = groupEl.querySelector('[data-chorus-list]');
   const chorusImportBtn = groupEl.querySelector('#chorusImportBtn');
+
+  function pushChorusToUnifiedSidebar() {
+    if (typeof window.tjSidebarSetChorusSongs === 'function') {
+      window.tjSidebarSetChorusSongs(st.songs, {
+        onOpen: song => openChorusSong(song),
+        getBadgeText: song => (getChoralMode(song) === 'full_split' ? '成品合唱' : `${getPartCount(song)}声部`),
+        getSyncInfo: song => st.syncMap.get(song.id) || null,
+      });
+    }
+  }
 
   function syncChorusTeacherUI() {
     const canImport = isTeacher();
     if (chorusImportBtn) chorusImportBtn.hidden = !canImport;
-    groupEl.hidden = !canImport && !st.songs.length;
+    groupEl.hidden = true;
     if (st.active || st.activeFullSplitSong) {
       const exportBtn = document.getElementById('exportVideoBtn');
       if (exportBtn) exportBtn.hidden = !canImport;
     }
+    pushChorusToUnifiedSidebar();
     if (canImport) refreshChorusSyncDots();
   }
 
@@ -73,6 +83,7 @@
           </select>
         </label>
         <span class="chorus-status-pill" data-ch-status role="status">准备中…</span>
+        <button type="button" class="player-collapse-btn chorus-player-collapse-btn" data-player-collapse aria-label="收起底部播放栏" aria-expanded="false" title="收起底部播放栏">⌄ 收起</button>
       </div>
     </div>
   `;
@@ -236,7 +247,8 @@
   function ensureAudioCtx() {
     if (!st.audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
-      st.audioCtx = new AC();
+      try { st.audioCtx = new AC({ latencyHint: 'playback' }); }
+      catch { st.audioCtx = new AC(); }
       st.compressor = st.audioCtx.createDynamicsCompressor();
       st.compressor.threshold.value = -10;
       st.compressor.knee.value = 16;
@@ -861,7 +873,7 @@
     const pdfLink = document.querySelector('header.song-header a');
     if (exportBtn) {
       exportBtn.hidden = on ? !isTeacher() : false;
-      exportBtn.textContent = on ? '导出音视频' : '导出视频';
+      exportBtn.textContent = '导出音视频';
     }
     if (pdfLink) {
       if (on) {
@@ -878,6 +890,7 @@
       }
     }
     highlightChorusSidebar(on ? song?.id : '');
+    if (typeof window.tjSyncMiniPlayer === 'function') window.tjSyncMiniPlayer();
   }
 
   window.tjGetActiveChorusSong = function () {
@@ -2492,12 +2505,14 @@
     mAccClear.hidden = true;
   };
 
+  window.tjOpenChorusImportModal = function () {
+    if (!isTeacher()) return;
+    resetImportModal();
+    importDialog.showModal();
+  };
+
   if (chorusImportBtn) {
-    chorusImportBtn.onclick = () => {
-      if (!isTeacher()) return;
-      resetImportModal();
-      importDialog.showModal();
-    };
+    chorusImportBtn.onclick = () => window.tjOpenChorusImportModal();
   }
 
   function fileExt(file, fallback) {
@@ -2770,14 +2785,7 @@
       const d = await r.json();
       st.syncMap.clear();
       (d.chorusSongs || []).forEach(c => st.syncMap.set(c.id, c));
-      chorusListEl.querySelectorAll('.chorus-song-btn').forEach(btn => {
-        const dot = btn.querySelector('.sync-dot');
-        if (!dot) return;
-        const info = st.syncMap.get(btn.dataset.chorusId);
-        const state = info?.state === 'synced' ? 'synced' : info?.state === 'failed' ? 'error' : 'syncing';
-        dot.className = 'sync-dot is-' + state;
-        dot.title = info?.message || (state === 'synced' ? '已同步公网' : '待同步公网');
-      });
+      pushChorusToUnifiedSidebar();
     } catch {}
   }
   window.tjRefreshChorusSyncDots = refreshChorusSyncDots;
@@ -2790,41 +2798,7 @@
       const data = await r.json();
       const songs = Array.isArray(data?.songs) ? data.songs : [];
       st.songs = songs;
-      const showDots = isTeacher();
-      chorusListEl.replaceChildren();
-      songs.forEach(song => {
-        const mode = getChoralMode(song);
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'song chorus-song-btn';
-        btn.dataset.chorusId = song.id;
-        const badgeText = mode === 'full_split' ? '成品合唱' : `${getPartCount(song)}声部`;
-        const row = document.createElement('div');
-        row.className = 'song-row';
-        const titleSpan = document.createElement('span');
-        titleSpan.className = 'song-title';
-        titleSpan.textContent = song.title;
-        const metaWrap = document.createElement('span');
-        metaWrap.className = 'chorus-card-meta';
-        const badgeSpan = document.createElement('span');
-        badgeSpan.className = 'chorus-badge';
-        badgeSpan.textContent = badgeText;
-        metaWrap.append(badgeSpan);
-        if (showDots) {
-          const info = st.syncMap.get(song.id);
-          const syncState = info?.state === 'synced' ? 'synced' : info?.state === 'failed' ? 'error' : 'syncing';
-          const dot = document.createElement('i');
-          dot.className = 'sync-dot is-' + syncState;
-          dot.title = info?.message || (syncState === 'synced' ? '已同步公网' : '待同步公网');
-          metaWrap.append(dot);
-        }
-        row.append(titleSpan, metaWrap);
-        const sub = document.createElement('small');
-        sub.textContent = song.subtitle || '';
-        btn.append(row, sub);
-        btn.onclick = () => openChorusSong(song);
-        chorusListEl.append(btn);
-      });
+      pushChorusToUnifiedSidebar();
       syncChorusTeacherUI();
       if (st.active && st.song) highlightChorusSidebar(st.song.id);
       else if (st.activeFullSplitSong) highlightChorusSidebar(st.activeFullSplitSong.id);

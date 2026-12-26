@@ -232,9 +232,11 @@
         backdrop-filter: blur(6px);
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
         font-size: 13px; font-weight: 600;
-        transition: opacity 0.25s ease;
+        transition: opacity 0.25s ease, bottom 0.2s ease;
         opacity: 1;
       }
+      body.player-collapsed .tj-fs-zoom-bar { bottom: 76px; }
+      body.is-chorus-mode:not(.player-collapsed) .tj-fs-zoom-bar { bottom: 138px; }
       .tj-fs-zoom-bar[hidden] { display: none !important; }
       .tj-fs-zoom-bar.is-faded { opacity: 0.25; }
       .tj-fs-zoom-bar:hover, .tj-fs-zoom-bar:focus-within { opacity: 1 !important; }
@@ -562,10 +564,26 @@
     scrollScoreHalfScreen(dir);
   }
 
+  function isSidebarCollapsedNow() {
+    if (window.tjPanels && typeof window.tjPanels.isSidebarCollapsed === 'function') {
+      return window.tjPanels.isSidebarCollapsed();
+    }
+    return document.body.classList.contains('sidebar-collapsed') || document.body.classList.contains('desktop-sidebar-collapsed');
+  }
+
+  function setSidebarCollapsedNow(collapsed) {
+    if (window.tjPanels && typeof window.tjPanels.setSidebarCollapsed === 'function') {
+      window.tjPanels.setSidebarCollapsed(collapsed);
+      return;
+    }
+    if (collapsed) document.getElementById('sidebarCollapseBtn')?.click();
+    else document.getElementById('sidebarExpandBtn')?.click();
+  }
+
   function exitBigScreenCleanup() {
     if (inZoomMode) exitZoomMode(false);
-    if (!sidebarWasCollapsedBeforeBig && document.body.classList.contains('desktop-sidebar-collapsed')) {
-      document.getElementById('sidebarExpandBtn')?.click();
+    if (!sidebarWasCollapsedBeforeBig && isSidebarCollapsedNow()) {
+      setSidebarCollapsedNow(false);
     }
     isBigScreen = false;
     setTimeout(() => {
@@ -576,7 +594,6 @@
   }
 
   function doToggleBigScreen(fromEscapeEvent) {
-    const collapseBtn = document.getElementById('sidebarCollapseBtn');
     const currentlyFull = !!document.fullscreenElement;
 
     if (isBigScreen || currentlyFull) {
@@ -591,9 +608,9 @@
     if (fromEscapeEvent) return;
 
     normalZoomBeforeBig = getCurrentScoreZoom();
-    sidebarWasCollapsedBeforeBig = document.body.classList.contains('desktop-sidebar-collapsed');
+    sidebarWasCollapsedBeforeBig = isSidebarCollapsedNow();
     if (!sidebarWasCollapsedBeforeBig) {
-      collapseBtn?.click();
+      setSidebarCollapsedNow(true);
     }
     isBigScreen = true;
     if (document.documentElement.requestFullscreen) {
@@ -663,9 +680,13 @@
 
   // ---------- Song Select Mode ----------
   function getSidebarSongs() {
-    return Array.from(document.querySelectorAll('aside.sidebar .song')).filter(btn => {
+    const listRoot = document.querySelector('aside.sidebar .sb-list-scroll') || document.querySelector('aside.sidebar');
+    if (!listRoot) return [];
+    return Array.from(listRoot.querySelectorAll('.song')).filter(btn => {
       if (btn.hidden || btn.disabled) return false;
       if (btn.closest('[hidden]')) return false;
+      const cs = getComputedStyle(btn);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
       return true;
     });
   }
@@ -676,8 +697,16 @@
     });
   }
 
+  function ensureLiveSongSelectButtons() {
+    if (!songSelectButtons.length || songSelectButtons.some(b => !b.isConnected)) {
+      songSelectButtons = getSidebarSongs();
+    }
+    return songSelectButtons;
+  }
+
   function highlightSongIndex(idx) {
     clearSongHover();
+    ensureLiveSongSelectButtons();
     if (!songSelectButtons.length) return;
     songSelectIdx = Math.max(0, Math.min(songSelectButtons.length - 1, idx));
     const btn = songSelectButtons[songSelectIdx];
@@ -699,9 +728,9 @@
       return;
     }
     inSongSelect = true;
-    sidebarWasCollapsedBeforeSelect = document.body.classList.contains('desktop-sidebar-collapsed');
+    sidebarWasCollapsedBeforeSelect = isSidebarCollapsedNow();
     if (sidebarWasCollapsedBeforeSelect) {
-      document.getElementById('sidebarExpandBtn')?.click();
+      setSidebarCollapsedNow(false);
     }
     const activeIdx = songSelectButtons.findIndex(b => b.classList.contains('is-active'));
     highlightSongIndex(activeIdx >= 0 ? activeIdx : 0);
@@ -711,11 +740,12 @@
 
   function exitSongSelect(confirmSelection, isTimeout = false) {
     clearTimeout(songSelectTimer);
+    ensureLiveSongSelectButtons();
     const chosen = confirmSelection ? songSelectButtons[songSelectIdx] : null;
     inSongSelect = false;
     clearSongHover();
-    if (sidebarWasCollapsedBeforeSelect && !document.body.classList.contains('desktop-sidebar-collapsed')) {
-      document.getElementById('sidebarCollapseBtn')?.click();
+    if (sidebarWasCollapsedBeforeSelect && !isSidebarCollapsedNow()) {
+      setSidebarCollapsedNow(true);
     }
     if (chosen) {
       chosen.click();
@@ -729,6 +759,7 @@
   }
 
   function moveSongSelect(dir) {
+    ensureLiveSongSelectButtons();
     if (!songSelectButtons.length) return;
     highlightSongIndex(songSelectIdx + dir);
     const name = (songSelectButtons[songSelectIdx]?.textContent || '').trim().replace(/\s+/g, ' ');
@@ -1069,11 +1100,12 @@
     });
 
     wrap.append(toolbarBtn, panelEl);
-    const settingsPopover = actions.querySelector('.settings-popover');
+    const viewGroup = document.getElementById('tbGroupView') || actions;
+    const settingsPopover = viewGroup.querySelector('.settings-popover');
     if (settingsPopover) {
-      actions.insertBefore(wrap, settingsPopover);
+      viewGroup.insertBefore(wrap, settingsPopover);
     } else {
-      actions.append(wrap);
+      viewGroup.append(wrap);
     }
     refreshPanelUI();
   }

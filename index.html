@@ -7,23 +7,35 @@
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <title>听见 · 声乐课堂</title>
-  <link rel="stylesheet" href="style.css?v=9bc6875c6680">
+  <link rel="stylesheet" href="style.css?v=d4bbca2bafca">
 </head>
-<body>
+<body class="sidebar-collapsed desktop-sidebar-collapsed header-collapsed desktop-header-collapsed player-collapsed">
   <aside class="sidebar">
     <div class="brand">
       <span class="brand-mark">听见</span>
       <small>声乐简谱课堂</small>
-      <button id="sidebarCollapseBtn" type="button" class="desktop-sidebar-toggle" aria-label="收起曲目栏" aria-expanded="true" title="收起曲目栏">◀</button>
+      <button id="sidebarCollapseBtn" type="button" class="desktop-sidebar-toggle" aria-label="收起曲目栏" aria-expanded="false" title="收起曲目栏">◀</button>
       <button id="mobileDrawerClose" type="button" class="mobile-drawer-close" aria-label="关闭曲目列表">✕</button>
     </div>
-    <p class="label">课堂曲目 · 01</p>
-    <button class="song" data-song-id="builtin">胡琴说</button>
+    <div class="sb-search-wrap">
+      <span class="sb-search-icon" aria-hidden="true">🔍</span>
+      <input id="sbSearchInput" type="search" class="sb-search-input" placeholder="搜索曲名…" autocomplete="off" aria-label="搜索曲目">
+      <button id="sbSearchClear" type="button" class="sb-search-clear" aria-label="清空搜索" title="清空搜索" hidden>×</button>
+    </div>
+    <div id="sbTabs" class="sb-tabs" role="tablist" aria-label="曲目分类">
+      <button type="button" class="sb-tab is-active" role="tab" aria-selected="true" data-sb-tab="all">全部</button>
+      <button type="button" class="sb-tab" role="tab" aria-selected="false" data-sb-tab="solo">单声部 (0)</button>
+      <button type="button" class="sb-tab" role="tab" aria-selected="false" data-sb-tab="chorus">合唱 (0)</button>
+      <button type="button" class="sb-tab" role="tab" aria-selected="false" data-sb-tab="pinned">★ 置顶</button>
+    </div>
+    <div id="sbListScroll" class="sb-list-scroll" role="region" aria-label="曲目列表"></div>
+    <div id="sbSyncStage" class="sb-sync-stage" role="status" hidden></div>
+    <div id="sbTeacherDock" class="sb-teacher-dock" hidden></div>
   </aside>
   <div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div>
 
   <div id="sidebarResizer" class="sidebar-resizer" title="按住左右拖动调节侧边栏宽度（200px ~ 480px）"></div>
-  <button id="sidebarExpandBtn" type="button" class="desktop-sidebar-expand" aria-label="展开曲目栏" aria-expanded="false" title="展开曲目栏" hidden>▶ 曲目</button>
+  <button id="sidebarExpandBtn" type="button" class="desktop-sidebar-expand edge-sidebar-expand" aria-label="展开曲目栏" aria-expanded="false" title="展开曲目栏">≡ 选歌</button>
 
   <div class="app-right-col">
   <main class="workspace">
@@ -33,39 +45,49 @@
         <h1>胡琴说</h1>
       </div>
       <div class="header-actions">
-        <div id="cursorModeSwitch" class="cursor-mode-seg" role="group" aria-label="播放指示模式">
-          <button type="button" class="cursor-seg-btn" data-cursor-mode="sweep" aria-pressed="false">移动扫色</button>
-          <button type="button" class="cursor-seg-btn is-active" data-cursor-mode="highlight" aria-pressed="true">小节点亮</button>
+        <div id="tbGroupTeacher" class="tb-group teacher-only" role="group" aria-label="教师制作与导出">
+          <button id="exportVideoBtn" type="button" class="btn-secondary teacher-only" title="导出高清跟谱 MP4 视频或音频">导出音视频</button>
         </div>
-        <button id="shareSongBtn" type="button" class="btn-secondary">分享</button>
-        <button id="exportVideoBtn" type="button" class="btn-secondary">导出视频</button>
-        <a class="btn-secondary" href="胡琴说-原谱.pdf" download>原谱 PDF ↗</a>
-        <details class="settings-popover">
-          <summary class="btn-secondary" aria-label="跟谱设置">⚙</summary>
-          <div class="settings-card">
-            <label class="tool-toggle"><input id="follow" type="checkbox" checked> 自动翻页</label>
-            <label class="tool-toggle"><input id="showBar" type="checkbox" checked> 显示扫色</label>
-            <label class="tool-select">样式
-              <select id="followStyle">
-                <option value="sweep">主旋律扫色</option>
-                <option value="line">精细指针</option>
-              </select>
-            </label>
-            <label class="tool-select">提前翻页
-              <select id="lookAhead">
-                <option value="0">不提前</option>
-                <option value="1.5" selected>1.5 秒</option>
-                <option value="3">3 秒</option>
-              </select>
-            </label>
-          </div>
-        </details>
+        <span class="tb-sep teacher-only" aria-hidden="true"></span>
+        <div id="tbGroupAnnotate" class="tb-group tb-annot-group teacher-only" role="group" aria-label="教学板书标注"></div>
+        <span class="tb-sep teacher-only" aria-hidden="true"></span>
+        <div id="tbGroupShare" class="tb-group" role="group" aria-label="分享与资料">
+          <button id="shareSongBtn" type="button" class="btn-secondary">分享</button>
+          <a class="btn-secondary" href="胡琴说-原谱.pdf" download>原谱 PDF</a>
+        </div>
+        <span class="tb-sep" aria-hidden="true"></span>
+        <div id="tbGroupView" class="tb-group" role="group" aria-label="视图与设置">
+          <button id="fullscreenBtn" type="button" class="btn-secondary" title="切换全屏显示（F5）">全屏</button>
+          <details class="settings-popover">
+            <summary class="btn-secondary" aria-label="更多设置" title="更多设置">⚙</summary>
+            <div class="settings-card">
+              <div class="settings-row">
+                <span class="settings-label">跟谱光标</span>
+                <div id="cursorModeSwitch" class="cursor-mode-seg" role="group" aria-label="播放指示模式">
+                  <button type="button" class="cursor-seg-btn is-active" data-cursor-mode="highlight" aria-pressed="true">小节点亮</button>
+                  <button type="button" class="cursor-seg-btn" data-cursor-mode="sweep" aria-pressed="false">移动扫色</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <span class="settings-label">简谱缩放</span>
+                <button id="resetZoomBtn" type="button" class="settings-mini-btn" title="Ctrl+滚轮缩放谱面">恢复 100%</button>
+              </div>
+              <div class="settings-row settings-row-col">
+                <div class="settings-row-head">
+                  <span class="settings-label">翻页笔遥控</span>
+                  <button id="openClickerFromSettings" type="button" class="settings-mini-btn">按键设置</button>
+                </div>
+                <p class="settings-tip">上/下键：跳小节 · 空格：播放/暂停 · F5：全屏</p>
+              </div>
+            </div>
+          </details>
+        </div>
       </div>
-      <button id="headerCollapseBtn" type="button" class="btn-secondary desktop-header-collapse" aria-label="收起顶部菜单栏" aria-expanded="true" title="收起顶部菜单栏">▲ 收起</button>
+      <button id="headerCollapseBtn" type="button" class="btn-secondary desktop-header-collapse edge-header-collapse" aria-label="收起顶部工具栏" aria-expanded="false" title="收起顶部工具栏">▲ 收起</button>
     </header>
-    <button id="headerExpandOrb" type="button" class="desktop-header-orb" aria-label="展开顶部菜单栏" aria-expanded="false" title="展开顶部菜单栏" hidden>
-      <span class="orb-icon" aria-hidden="true">☰</span>
-      <span class="orb-text">菜单</span>
+    <button id="headerExpandOrb" type="button" class="desktop-header-orb edge-header-orb" aria-label="展开顶部工具栏" aria-expanded="false" title="展开顶部工具栏">
+      <span class="orb-icon" aria-hidden="true">⚙</span>
+      <span class="orb-text">工具</span>
     </button>
 
     <!-- 隐藏兼容节点，不占界面空间 -->
@@ -114,6 +136,7 @@
       </label>
     </div>
     <button id="mobileMixerBtn" type="button" class="mobile-bar-btn" aria-expanded="false" aria-controls="mixerSliders" title="调节伴奏与导唱音量">调音</button>
+    <button id="playerCollapseBtn" type="button" class="player-collapse-btn" data-player-collapse aria-label="收起底部播放栏" aria-expanded="false" title="收起底部播放栏">⌄ 收起</button>
     <section id="audioBuffer" class="audio-buffer" aria-label="双音轨缓冲进度" hidden>
       <div data-buffer-track><span>伴奏</span><progress max="100" aria-label="伴奏缓冲进度"></progress><output>连接中</output></div>
       <div data-buffer-track><span>导唱</span><progress max="100" aria-label="导唱缓冲进度"></progress><output>连接中</output></div>
@@ -123,17 +146,23 @@
   </footer>
   </div>
 
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-  
-<script>(function(){var b="https://cdn.jsdelivr.net/gh/deng729-dxy/tingjian-classroom@7efc52e039870b050f8fa7580be53dd449a5f860/",f=["manual-path.js?v=50caff19f028", "follow.js?v=f6f24179a31a", "audio-sync.js?v=862df919206a", "app.js?v=18e75117dd29", "library.js?v=7adc630b3656", "materials.js?v=bdff2f374a77", "grid-studio.js?v=6e4a3d754d29", "teaching-tools.js?v=532dbd82c88f", "choral-piano-synth.js?v=dcfca811d60f", "chorus.js?v=1e111832f39d", "clicker-control.js?v=62462bf20a31", "offline.js?v=e8b4a742dd96"];window.__TJ_ASSETS=f.map(function(n){return b+n});Promise.all(f.map(function(n){return fetch(b+n).then(function(r){if(!r.ok)throw 0;return r.text()}).catch(function(){return fetch(n).then(function(r){if(!r.ok)throw 0;return r.text()})})})).then(function(a){a.forEach(function(t){var s=document.createElement("script");s.textContent=t;document.head.appendChild(s)})}).catch(function(){f.forEach(function(n){var s=document.createElement("script");s.src=n;document.head.appendChild(s)})})})();</script></body>
+  <div id="playerMiniCapsule" class="player-mini-capsule" role="region" aria-label="快捷播放控制">
+    <button id="miniPlayBtn" type="button" class="mini-capsule-btn mini-play-btn" aria-label="播放" title="播放 / 暂停">▶</button>
+    <span class="mini-capsule-divider" aria-hidden="true"></span>
+    <button id="playerExpandBtn" type="button" class="mini-capsule-btn mini-expand-btn" aria-label="展开底部播放栏" aria-expanded="false" title="展开底部播放栏">⌃</button>
+  </div>
+
+  <script src="manual-path.js?v=50caff19f028" defer></script>
+  <script src="follow.js?v=c31cf091c08d" defer></script>
+  <script src="audio-sync.js?v=decd7630957d" defer></script>
+  <script src="app.js?v=3a6e11318570" defer></script>
+  <script src="library.js?v=904ecacbf062" defer></script>
+  <script src="materials.js?v=bdff2f374a77" defer></script>
+  <script src="grid-studio.js?v=fdc4c0f014dd" defer></script>
+  <script src="teaching-tools.js?v=22e1e3464b6b" defer></script>
+  <script src="choral-piano-synth.js?v=9b9cafbfe372" defer></script>
+  <script src="chorus.js?v=4711fbf1eb96" defer></script>
+  <script src="clicker-control.js?v=71d34b3ec9cd" defer></script>
+  <script src="offline.js?v=621ad823de5c" defer></script>
+</body>
 </html>

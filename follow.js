@@ -274,11 +274,14 @@ function normalizeGridTimeline(raw){
  const pageNames=Array.isArray(raw.pages)&&raw.pages.length
   ?raw.pages.map((p,i)=>typeof p==='string'?p:(p?.name||`page-${i+1}.jpg`))
   :(Array.isArray(raw.images)?raw.images.slice():[]);
+ const rawOffset=Number(raw.vocalOffsetMs);
+ const vocalOffsetMs=Number.isFinite(rawOffset)?Math.max(-500,Math.min(500,Math.round(rawOffset))):0;
  return {
   version:raw.version||(perPage?2:1),
   perPage,
   coordinateMode:perPage?'per_page_normalized_0_1':'stitched_normalized_0_1',
   cursorMode:raw.cursorMode==='highlight'?'highlight':'sweep',
+  vocalOffsetMs,
   images:pageNames,
   pages:Array.isArray(raw.pages)?raw.pages.slice():null,
   grid:raw.grid||null,

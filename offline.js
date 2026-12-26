@@ -18,7 +18,7 @@
   .tj-offline-msg{width:100%;margin:6px 0 0;font:12px/1.6 system-ui,sans-serif;color:#5f746b;white-space:pre-line;display:none}`;
   document.head.appendChild(style);
 
-  const host = document.querySelector('.header-actions') || document.querySelector('main header') || document.querySelector('header') || document.body;
+  const host = document.getElementById('tbGroupShare') || document.querySelector('.header-actions') || document.querySelector('main header') || document.querySelector('header') || document.body;
   const btn = document.createElement('button');
   btn.id = 'tjOfflineBtn';
   btn.type = 'button';
@@ -27,7 +27,7 @@
   const msg = document.createElement('p');
   msg.id = 'tjOfflineMsg';
   msg.className = 'tj-offline-msg';
-  host.prepend(btn);
+  host.append(btn);
   (document.querySelector('main header') || host).after(msg);
 
   let msgTimer = null;

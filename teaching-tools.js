@@ -236,6 +236,10 @@
     const now = Date.now();
     if (t >= loopB.end - 0.04 && now - lastLoopJump > 350) {
       lastLoopJump = now;
+      const rate = Number(document.getElementById('speed')?.value) || 1;
+      if (typeof audios !== 'undefined' && Array.isArray(audios)) {
+        audios.forEach(a => { a.preservesPitch = true; a.playbackRate = rate; });
+      }
       seekResume = true;
       seek(loopA.start);
     }
@@ -301,47 +305,113 @@
 
   // ---------- 5. Teacher Score Annotations ("V" Breath Mark & Singing Tips) ----------
   let currentAnnotations = [];
+  let annUndoStack = [];
   let annotateMode = false;
   let annotateKind = 'breath'; // 'breath' | 'note'
-  const annotateBtn = document.createElement('button');
-  annotateBtn.id = 'annotateBtn';
-  annotateBtn.type = 'button';
-  annotateBtn.className = 'btn-secondary teacher-only';
-  annotateBtn.textContent = '板书批注';
-  annotateBtn.hidden = true;
-  document.querySelector('.header-actions')?.prepend(annotateBtn);
+
+  const annotateBreathBtn = document.createElement('button');
+  annotateBreathBtn.id = 'annotateBreathBtn';
+  annotateBreathBtn.type = 'button';
+  annotateBreathBtn.className = 'btn-secondary tb-annot-btn teacher-only';
+  annotateBreathBtn.textContent = 'V 换气口';
+  annotateBreathBtn.title = '标注换气口：在谱面上点击添加红色 V 换气记号';
+  annotateBreathBtn.hidden = true;
+
+  const annotateNoteBtn = document.createElement('button');
+  annotateNoteBtn.id = 'annotateNoteBtn';
+  annotateNoteBtn.type = 'button';
+  annotateNoteBtn.className = 'btn-secondary tb-annot-btn teacher-only';
+  annotateNoteBtn.textContent = '✎ 文字标注';
+  annotateNoteBtn.title = '文字标注：在谱面上点击添加演唱提示';
+  annotateNoteBtn.hidden = true;
+
+  const annotHostEl = document.getElementById('tbGroupAnnotate') || document.querySelector('.header-actions');
+  if (annotHostEl) {
+    annotHostEl.append(annotateBreathBtn, annotateNoteBtn);
+  }
 
   const annBar = document.createElement('div');
   annBar.className = 'annotation-toolbar teacher-only';
   annBar.hidden = true;
   annBar.innerHTML = `
-    <strong>板书批注模式：</strong>
-    <button type="button" data-ann-kind="breath" aria-pressed="true">放 V 换气记号</button>
-    <button type="button" data-ann-kind="note" aria-pressed="false">放文字提示</button>
-    <span class="ann-hint">点击谱面任意位置添加 · 拖动已有批注可调整位置 · 点击已有批注可删除（自动同步学生端）</span>
+    <strong>板书批注：</strong>
+    <button type="button" data-ann-kind="breath" aria-pressed="true">V 标注换气口</button>
+    <button type="button" data-ann-kind="note" aria-pressed="false">文字标注</button>
+    <button type="button" data-ann-undo disabled>撤销</button>
+    <button type="button" data-ann-clear disabled>清除</button>
+    <span class="ann-hint">点击谱面任意位置添加 · 拖动已有批注可调整位置 · 点击已有批注可删除（自动同步学生端与 MP4 导出）</span>
     <button type="button" data-ann-done>完成</button>
   `;
   document.getElementById('scores')?.before(annBar);
 
   const canEdit = () => window.IS_TEACHER_MODE === true && typeof ownerAccess !== 'undefined' && ownerAccess;
 
-  function setAnnotateMode(on) {
+  function pushAnnUndo() {
+    annUndoStack.push(currentAnnotations.map(a => ({ ...a })));
+    if (annUndoStack.length > 40) annUndoStack.shift();
+    syncAnnBarButtons();
+  }
+
+  function syncAnnBarButtons() {
+    const undoBtn = annBar.querySelector('[data-ann-undo]');
+    const clearBtn = annBar.querySelector('[data-ann-clear]');
+    if (undoBtn) undoBtn.disabled = annUndoStack.length === 0;
+    if (clearBtn) clearBtn.disabled = currentAnnotations.length === 0;
+    const breathOn = annotateMode && annotateKind === 'breath';
+    const noteOn = annotateMode && annotateKind === 'note';
+    annotateBreathBtn.classList.toggle('is-active', breathOn);
+    annotateBreathBtn.setAttribute('aria-pressed', String(breathOn));
+    annotateNoteBtn.classList.toggle('is-active', noteOn);
+    annotateNoteBtn.setAttribute('aria-pressed', String(noteOn));
+    annBar.querySelectorAll('[data-ann-kind]').forEach(b => {
+      b.setAttribute('aria-pressed', String(b.dataset.annKind === annotateKind));
+    });
+  }
+
+  function setAnnotateMode(on, kind) {
     if (on && window.IS_TEACHER_MODE !== true) on = false;
+    if (kind === 'breath' || kind === 'note') annotateKind = kind;
     annotateMode = !!on;
     document.body.classList.toggle('annotating-score', annotateMode);
     annBar.hidden = !annotateMode;
-    annotateBtn.classList.toggle('is-active', annotateMode);
-    annotateBtn.setAttribute('aria-pressed', String(annotateMode));
+    syncAnnBarButtons();
   }
-  annotateBtn.onclick = () => { if (canEdit()) setAnnotateMode(!annotateMode); };
+
+  annotateBreathBtn.onclick = () => {
+    if (!canEdit()) return;
+    if (annotateMode && annotateKind === 'breath') setAnnotateMode(false);
+    else setAnnotateMode(true, 'breath');
+  };
+  annotateNoteBtn.onclick = () => {
+    if (!canEdit()) return;
+    if (annotateMode && annotateKind === 'note') setAnnotateMode(false);
+    else setAnnotateMode(true, 'note');
+  };
   annBar.querySelector('[data-ann-done]').onclick = () => setAnnotateMode(false);
   annBar.querySelectorAll('[data-ann-kind]').forEach(btn => {
     btn.onclick = () => {
       if (!canEdit()) return;
-      annotateKind = btn.dataset.annKind;
-      annBar.querySelectorAll('[data-ann-kind]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      setAnnotateMode(true, btn.dataset.annKind);
     };
   });
+  annBar.querySelector('[data-ann-undo]').onclick = () => {
+    if (!canEdit() || !annUndoStack.length) return;
+    currentAnnotations = annUndoStack.pop();
+    renderAnnotations();
+    syncAnnBarButtons();
+    saveAnnotations();
+    if (typeof status === 'function') status('已撤销上一步批注');
+  };
+  annBar.querySelector('[data-ann-clear]').onclick = () => {
+    if (!canEdit() || !currentAnnotations.length) return;
+    if (!window.confirm(`确认清除当前曲目的全部 ${currentAnnotations.length} 处板书批注？`)) return;
+    pushAnnUndo();
+    currentAnnotations = [];
+    renderAnnotations();
+    syncAnnBarButtons();
+    saveAnnotations();
+    if (typeof status === 'function') status('已清除当前曲目全部批注');
+  };
 
   async function saveAnnotations() {
     if (!canEdit() || !selectedSong) return;
@@ -478,11 +548,13 @@
             const targetPageNum = Number(targetPage.dataset.page) || pageNum;
             const pos = calcMarkPercent(targetPage, ev.clientX - grabOffsetX, ev.clientY - grabOffsetY);
             if (pos) {
+              pushAnnUndo();
               item.page = targetPageNum;
               item.x = pos.x;
               item.y = pos.y;
             }
             renderAnnotations();
+            syncAnnBarButtons();
             saveAnnotations();
           };
 
@@ -504,8 +576,10 @@
           e.stopPropagation();
           if (justDragged) { justDragged = false; return; }
           if (!annotateMode || !canEdit()) return;
+          pushAnnUndo();
           currentAnnotations = currentAnnotations.filter(a => a.id !== item.id);
           renderAnnotations();
+          syncAnnBarButtons();
           saveAnnotations();
         };
         layer.append(mark);
@@ -534,17 +608,27 @@
       if (!input || !input.trim()) return;
       text = input.trim().slice(0, 20);
     }
+    pushAnnUndo();
     currentAnnotations.push({ id: 'ann-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), page: pageNum, x, y, kind: annotateKind, text });
     renderAnnotations();
+    syncAnnBarButtons();
     saveAnnotations();
   });
 
   window.tjSyncTeacherTools = function (isOwner) {
     if (window.IS_TEACHER_MODE !== true) isOwner = false;
-    annotateBtn.hidden = !isOwner;
+    annotateBreathBtn.hidden = !isOwner;
+    annotateNoteBtn.hidden = !isOwner;
     routeCardBtn.hidden = true;
     if (!isOwner) setAnnotateMode(false);
+    else syncAnnBarButtons();
   };
+  // 防止 library.js 的 /api/admin/status 早于 teaching-tools.js 执行导致按钮永久隐藏
+  if (canEdit()) {
+    annotateBreathBtn.hidden = false;
+    annotateNoteBtn.hidden = false;
+    syncAnnBarButtons();
+  }
 
   // ---------- 6. Teacher "5-Second Lyric Route Confirmation Card" ----------
   let activeScoreMap = null;
@@ -725,6 +809,7 @@
 
   window.tjLoadAnnotations = async function (song) {
     currentAnnotations = [];
+    annUndoStack = [];
     setAnnotateMode(false);
     if (!song) return;
     const base = song.base || `library/${song.id}/`;
@@ -736,6 +821,7 @@
       }
     } catch {}
     renderAnnotations();
+    syncAnnBarButtons();
   };
 
   // ---------- 6. 高清动态简谱 MP4 视频导出（OfflineAudioContext + 1920x1080 Canvas + WebCodecs/mp4-muxer） ----------
@@ -762,20 +848,36 @@
         </div>
         <p class="ev-note" data-ev-format-note hidden>仅导出 MP3 音频，已自动跳过画面、光标与水印设置。</p>
       </div>
+      <div class="ev-group" data-ev-solo-format-group>
+        <p class="ev-group-title">导出格式（单选）</p>
+        <div class="ev-format-checks">
+          <label class="ev-ch-check is-checked">
+            <input type="radio" name="evSoloFormat" value="mp4" checked>
+            <span>🎬 MP4 视频</span>
+          </label>
+          <label class="ev-ch-check">
+            <input type="radio" name="evSoloFormat" value="mp3">
+            <span>🎵 MP3 音频</span>
+          </label>
+        </div>
+        <p class="ev-note" data-ev-solo-format-note hidden>仅导出 MP3 音频，已自动收起画面、光标、批注与水印设置。</p>
+      </div>
       <div class="ev-group" data-ev-solo-group>
-        <p class="ev-group-title">音轨选择</p>
-        <label class="ev-radio" data-ev-opt="original">
-          <input type="radio" name="evTrack" value="original" checked>
-          <span>原唱（伴奏 + 人声）</span>
-        </label>
-        <label class="ev-radio" data-ev-opt="accompaniment">
-          <input type="radio" name="evTrack" value="accompaniment">
-          <span>纯伴奏（仅伴奏轨）</span>
-        </label>
-        <label class="ev-radio" data-ev-opt="vocals">
-          <input type="radio" name="evTrack" value="vocals">
-          <span>纯人声（仅导唱轨）</span>
-        </label>
+        <p class="ev-group-title">导出声音（可多选，按勾选依次导出）</p>
+        <div class="ev-chorus-checks">
+          <label class="ev-ch-check is-checked" data-ev-opt="all">
+            <input type="checkbox" name="evSoloTrack" value="all" checked>
+            <span>全部（伴奏 + 导唱）</span>
+          </label>
+          <label class="ev-ch-check is-acc" data-ev-opt="accompaniment">
+            <input type="checkbox" name="evSoloTrack" value="accompaniment">
+            <span>纯伴奏</span>
+          </label>
+          <label class="ev-ch-check" data-ev-opt="vocals">
+            <input type="checkbox" name="evSoloTrack" value="vocals">
+            <span>纯人声 / 导唱</span>
+          </label>
+        </div>
         <p class="ev-note" data-ev-tracknote>正在检测当前曲目可用音轨…</p>
       </div>
       <div class="ev-group" data-ev-chorus-group hidden>
@@ -839,6 +941,10 @@
     const fmtMp4Cb = eq('input[name="evFmtMp4"]');
     const fmtMp3Cb = eq('input[name="evFmtMp3"]');
     const formatNoteEl = eq('[data-ev-format-note]');
+    const soloFormatGroup = eq('[data-ev-solo-format-group]');
+    const soloFmtRadios = Array.from(evDialog.querySelectorAll('input[name="evSoloFormat"]'));
+    const soloFormatNoteEl = eq('[data-ev-solo-format-note]');
+    const soloTrackCbs = Array.from(evDialog.querySelectorAll('input[name="evSoloTrack"]'));
     const videoOnlyGroups = Array.from(evDialog.querySelectorAll('[data-ev-video-only]'));
     const startBtn = eq('[data-ev-start]');
     const cancelBtn = eq('[data-ev-cancel]');
@@ -858,7 +964,7 @@
     let exporting = false;
     let exportCancelled = false;
     let activeAbortCtrl = null;
-    let availTracks = { accUrl: '', vocUrl: '', hasAcc: false, hasVoc: false };
+    let availTracks = { accUrl: '', vocUrl: '', hasAcc: false, hasVoc: false, singleTrack: false, singleUrl: '', ready: false };
     let chorusExportCtx = null;
     const isMultiPartChorus = () => !!(chorusExportCtx && chorusExportCtx.isChorus && chorusExportCtx.choralMode === 'multi_part');
 
@@ -1132,45 +1238,144 @@
       }
     }
 
-    function setRadioEnabled(val, enabled) {
+    function normalizeTrackUrl(url) {
+      if (!url) return '';
+      try {
+        const u = new URL(url, location.href);
+        return u.origin + u.pathname;
+      } catch {
+        return String(url).split(/[?#]/)[0];
+      }
+    }
+
+    function setSoloOptionEnabled(val, enabled) {
       const lbl = eq(`[data-ev-opt="${val}"]`);
       const inp = lbl?.querySelector('input');
       if (!lbl || !inp) return;
       inp.disabled = !enabled;
+      if (!enabled) inp.checked = false;
       lbl.classList.toggle('is-disabled', !enabled);
+      lbl.classList.toggle('is-checked', !!inp.checked && enabled);
     }
 
-    async function detectTracks() {
-      trackNote.className = 'ev-note';
-      trackNote.textContent = '正在检测当前曲目可用音轨…';
-      startBtn.disabled = true;
-      const { accUrl, vocUrl } = getTrackUrls();
-      const [hasAcc, hasVoc] = await Promise.all([probeUrl(accUrl), probeUrl(vocUrl)]);
-      availTracks = { accUrl, vocUrl, hasAcc, hasVoc };
+    function getSelectedSoloFormat() {
+      return eq('input[name="evSoloFormat"]:checked')?.value === 'mp3' ? 'mp3' : 'mp4';
+    }
 
-      setRadioEnabled('original', hasAcc && hasVoc);
-      setRadioEnabled('accompaniment', hasAcc);
-      setRadioEnabled('vocals', hasVoc);
+    function getSelectedSoloTracks() {
+      return soloTrackCbs.filter(cb => cb.checked && !cb.disabled).map(cb => cb.value);
+    }
 
-      if (hasAcc && hasVoc) {
-        eq('input[name="evTrack"][value="original"]').checked = true;
-        trackNote.textContent = '伴奏与导唱音轨均已就绪，默认导出原唱合轨（1080p 30fps MP4）。';
-        startBtn.disabled = false;
-      } else if (hasAcc) {
-        eq('input[name="evTrack"][value="accompaniment"]').checked = true;
-        trackNote.className = 'ev-note is-warn';
-        trackNote.textContent = '当前曲目缺少导唱音轨，已自动切换为纯伴奏。';
-        startBtn.disabled = false;
-      } else if (hasVoc) {
-        eq('input[name="evTrack"][value="vocals"]').checked = true;
-        trackNote.className = 'ev-note is-warn';
-        trackNote.textContent = '当前曲目缺少伴奏音轨，已自动切换为纯人声。';
-        startBtn.disabled = false;
-      } else {
+    function buildSoloExportJobs() {
+      const fmt = getSelectedSoloFormat();
+      const tracks = getSelectedSoloTracks();
+      const songTitle = getSongTitleForFile();
+      const tagMap = { all: '全部', accompaniment: '伴奏', vocals: '人声导唱' };
+      return tracks.map(trackMode => {
+        const tag = tagMap[trackMode] || '全部';
+        const baseName = `${songTitle}-${tag}`;
+        return {
+          trackMode,
+          format: fmt,
+          baseName,
+          filename: `${baseName}.${fmt}`,
+        };
+      });
+    }
+
+    function syncSoloExportSelectionUI() {
+      if (isMultiPartChorus()) return;
+      const fmt = getSelectedSoloFormat();
+      const isMp3 = fmt === 'mp3';
+
+      soloFmtRadios.forEach(r => {
+        r.closest('label')?.classList.toggle('is-checked', !!r.checked);
+      });
+      videoOnlyGroups.forEach(g => { g.hidden = isMp3; });
+      if (soloFormatNoteEl) soloFormatNoteEl.hidden = !isMp3;
+
+      soloTrackCbs.forEach(cb => {
+        cb.closest('label')?.classList.toggle('is-checked', !!cb.checked && !cb.disabled);
+      });
+
+      if (!availTracks.ready) {
+        trackNote.className = 'ev-note';
+        trackNote.textContent = '正在检测当前曲目可用音轨…';
+        startBtn.disabled = true;
+        startBtn.textContent = '开始导出';
+        return;
+      }
+
+      if (!availTracks.hasAcc && !availTracks.hasVoc) {
         trackNote.className = 'ev-note is-warn';
         trackNote.textContent = '未检测到可用音轨，请先确认歌曲已加载完成。';
         startBtn.disabled = true;
+        startBtn.textContent = '开始导出';
+        return;
       }
+
+      const jobs = buildSoloExportJobs();
+      if (!jobs.length) {
+        trackNote.className = 'ev-note is-warn';
+        trackNote.textContent = availTracks.singleTrack
+          ? '该曲未分离伴奏/人声，请勾选「全部（伴奏 + 导唱）」。'
+          : '请至少勾选一种要导出的声音。';
+        startBtn.disabled = true;
+        startBtn.textContent = '开始导出';
+        return;
+      }
+
+      const preview = jobs.map(j => j.filename).join('、');
+      if (availTracks.singleTrack) {
+        trackNote.className = 'ev-note is-warn';
+        trackNote.textContent = `该曲未分离伴奏/人声，仅支持导出「全部」。将导出：${preview}`;
+      } else {
+        trackNote.className = 'ev-note';
+        trackNote.textContent = jobs.length > 1
+          ? `将依次导出 ${jobs.length} 个文件：${preview}`
+          : `将导出：${preview}`;
+      }
+      startBtn.disabled = false;
+      startBtn.textContent = jobs.length > 1 ? `批量导出 (${jobs.length} 个文件)` : '选择保存位置并开始导出';
+    }
+
+    soloFmtRadios.forEach(r => { r.onchange = syncSoloExportSelectionUI; });
+    soloTrackCbs.forEach(cb => { cb.onchange = syncSoloExportSelectionUI; });
+
+    async function detectTracks() {
+      availTracks = { accUrl: '', vocUrl: '', hasAcc: false, hasVoc: false, singleTrack: false, singleUrl: '', ready: false };
+      syncSoloExportSelectionUI();
+      const { accUrl, vocUrl } = getTrackUrls();
+      const sameUrl = !!(accUrl && vocUrl && normalizeTrackUrl(accUrl) === normalizeTrackUrl(vocUrl));
+      const [hasAcc, hasVoc] = sameUrl
+        ? await probeUrl(accUrl).then(ok => [ok, ok])
+        : await Promise.all([probeUrl(accUrl), probeUrl(vocUrl)]);
+
+      const singleTrack = (hasAcc && !hasVoc) || (!hasAcc && hasVoc) || (hasAcc && hasVoc && sameUrl);
+      const singleUrl = hasAcc ? accUrl : (hasVoc ? vocUrl : '');
+      availTracks = { accUrl, vocUrl, hasAcc, hasVoc, singleTrack, singleUrl, ready: true };
+
+      if (hasAcc && hasVoc && !sameUrl) {
+        setSoloOptionEnabled('all', true);
+        setSoloOptionEnabled('accompaniment', true);
+        setSoloOptionEnabled('vocals', true);
+        if (!getSelectedSoloTracks().length) {
+          const allCb = eq('input[name="evSoloTrack"][value="all"]');
+          if (allCb) allCb.checked = true;
+        }
+      } else if (singleTrack) {
+        setSoloOptionEnabled('all', true);
+        setSoloOptionEnabled('accompaniment', false);
+        setSoloOptionEnabled('vocals', false);
+        const allCb = eq('input[name="evSoloTrack"][value="all"]');
+        if (allCb) allCb.checked = true;
+      } else {
+        setSoloOptionEnabled('all', false);
+        setSoloOptionEnabled('accompaniment', false);
+        setSoloOptionEnabled('vocals', false);
+      }
+
+      syncSoloExportSelectionUI();
     }
 
     function loadMp4Muxer() {
@@ -1222,73 +1427,130 @@
       return loaded;
     }
 
-    async function buildMixedAudio(trackMode) {
+    // 单声部音轨一次性解码缓存（批量多选导出时复用，避免重复下载解码）
+    async function decodeSoloTracksOnce(needAcc, needVoc, onProgress) {
       const SR = 48000;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const tmpCtx = new AudioCtx({ sampleRate: SR });
+      let tmpCtx;
+      try { tmpCtx = new AudioCtx({ sampleRate: SR, latencyHint: 'playback' }); }
+      catch { tmpCtx = new AudioCtx({ sampleRate: SR }); }
+      const fetchDecode = async url => {
+        const r = await fetch(url, { mode: 'cors' });
+        if (!r.ok) throw new Error('音轨下载失败 (' + r.status + ')');
+        const ab = await r.arrayBuffer();
+        return await tmpCtx.decodeAudioData(ab);
+      };
       try {
-        const fetchDecode = async url => {
-          const r = await fetch(url, { mode: 'cors' });
-          if (!r.ok) throw new Error('音轨下载失败 (' + r.status + ')');
-          const ab = await r.arrayBuffer();
-          return await tmpCtx.decodeAudioData(ab);
-        };
-        let accBuf = null, vocBuf = null;
-        if (trackMode === 'original') {
-          setProgress(5, '正在解码伴奏与人声音轨…');
+        if (availTracks.singleTrack) {
+          if (typeof onProgress === 'function') onProgress(5, '正在解码曲目音轨…');
+          const singleBuf = await fetchDecode(availTracks.singleUrl);
+          if (exportCancelled) throw new Error('CANCELLED');
+          return { accBuf: singleBuf, vocBuf: null, singleBuf };
+        }
+        let accBuf = null;
+        let vocBuf = null;
+        if (needAcc && needVoc) {
+          if (typeof onProgress === 'function') onProgress(5, '正在解码伴奏与导唱音轨…');
           [accBuf, vocBuf] = await Promise.all([fetchDecode(availTracks.accUrl), fetchDecode(availTracks.vocUrl)]);
-        } else if (trackMode === 'accompaniment') {
-          setProgress(5, '正在解码纯伴奏音轨…');
+        } else if (needAcc) {
+          if (typeof onProgress === 'function') onProgress(5, '正在解码纯伴奏音轨…');
           accBuf = await fetchDecode(availTracks.accUrl);
-        } else {
-          setProgress(5, '正在解码纯人声音轨…');
+        } else if (needVoc) {
+          if (typeof onProgress === 'function') onProgress(5, '正在解码纯人声/导唱音轨…');
           vocBuf = await fetchDecode(availTracks.vocUrl);
         }
         if (exportCancelled) throw new Error('CANCELLED');
-
-        const totalSec = Math.max(accBuf?.duration || 0, vocBuf?.duration || 0);
-        if (!totalSec || !Number.isFinite(totalSec)) throw new Error('音轨时长无效');
-
-        setProgress(12, '正在离线混音…');
-        const frameCount = Math.ceil(totalSec * SR);
-        const off = new OfflineAudioContext(2, frameCount, SR);
-
-        if (accBuf) {
-          const s = off.createBufferSource();
-          const g = off.createGain();
-          g.gain.value = trackMode === 'original' ? 0.92 : 1.0;
-          s.buffer = accBuf;
-          s.connect(g).connect(off.destination);
-          s.start(0);
-        }
-        if (vocBuf) {
-          const s = off.createBufferSource();
-          const g = off.createGain();
-          g.gain.value = trackMode === 'original' ? 0.85 : 1.0;
-          s.buffer = vocBuf;
-          s.connect(g).connect(off.destination);
-          s.start(0);
-        }
-        const rendered = await off.startRendering();
-        // Soft limiter to prevent clipping when mixing
-        for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
-          const data = rendered.getChannelData(ch);
-          for (let i = 0; i < data.length; i++) {
-            if (data[i] > 0.98) data[i] = 0.98;
-            else if (data[i] < -0.98) data[i] = -0.98;
-          }
-        }
-        return rendered;
+        return { accBuf, vocBuf, singleBuf: null };
       } finally {
         tmpCtx.close().catch(() => {});
       }
+    }
+
+    function getSoloAllMixGains() {
+      const bgEl = document.getElementById('bg');
+      const vgEl = document.getElementById('vg');
+      const bgPct = bgEl ? Number(bgEl.value) : 100;
+      const vgPct = vgEl ? Number(vgEl.value) : 50;
+      // 若处于默认滑块值（100% / 50%）或任一轨被静音，保持经验证的默认均衡比例；若用户自定义调节了双轨滑块，则按滑块比例混音
+      const isDefaultOrMuted = !Number.isFinite(bgPct) || !Number.isFinite(vgPct)
+        || bgPct <= 0 || vgPct <= 0
+        || (bgPct === 100 && vgPct === 50);
+      if (isDefaultOrMuted) {
+        return { accGain: 0.92, vocGain: 0.85 };
+      }
+      return {
+        accGain: Math.max(0.05, Math.min(1, bgPct / 100)) * 0.92,
+        vocGain: Math.max(0.05, Math.min(1, vgPct / 100)) * 0.92,
+      };
+    }
+
+    async function buildSoloAudioForMode(decoded, trackMode) {
+      const SR = 48000;
+      const entries = [];
+      const rawOffsetMs = (typeof window.tjGetVocalOffsetMs === 'function' ? window.tjGetVocalOffsetMs() : 0)
+        || (typeof activeGrid !== 'undefined' && activeGrid ? activeGrid.vocalOffsetMs : 0)
+        || 0;
+      const vocalOffsetSec = Number.isFinite(Number(rawOffsetMs))
+        ? Math.max(-0.5, Math.min(0.5, Math.round(Number(rawOffsetMs)) / 1000))
+        : 0;
+      if (trackMode === 'all' || trackMode === 'original') {
+        if (decoded.singleBuf) {
+          entries.push({ buf: decoded.singleBuf, gain: 1.0, offsetSec: 0 });
+        } else {
+          const { accGain, vocGain } = getSoloAllMixGains();
+          if (decoded.accBuf) entries.push({ buf: decoded.accBuf, gain: decoded.vocBuf ? accGain : 1.0, offsetSec: 0 });
+          if (decoded.vocBuf) entries.push({ buf: decoded.vocBuf, gain: decoded.accBuf ? vocGain : 1.0, offsetSec: decoded.accBuf ? vocalOffsetSec : 0 });
+        }
+      } else if (trackMode === 'accompaniment') {
+        if (decoded.accBuf) entries.push({ buf: decoded.accBuf, gain: 1.0, offsetSec: 0 });
+      } else if (trackMode === 'vocals') {
+        if (decoded.vocBuf) entries.push({ buf: decoded.vocBuf, gain: 1.0, offsetSec: 0 });
+      }
+
+      if (!entries.length) throw new Error('所选音轨数据缺失');
+      const totalSec = entries.reduce((m, e) => {
+        const dur = e.buf.duration || 0;
+        const eff = e.offsetSec < 0 ? (dur - e.offsetSec) : Math.max(0, dur - e.offsetSec);
+        return Math.max(m, eff);
+      }, 0);
+      if (!totalSec || !Number.isFinite(totalSec)) throw new Error('音轨时长无效');
+
+      const frameCount = Math.ceil(totalSec * SR);
+      const off = new OfflineAudioContext(2, frameCount, SR);
+      for (const { buf, gain, offsetSec } of entries) {
+        const s = off.createBufferSource();
+        const g = off.createGain();
+        g.gain.value = gain;
+        s.buffer = buf;
+        s.connect(g).connect(off.destination);
+        if (offsetSec > 0) {
+          const trim = Math.min(offsetSec, Math.max(0, buf.duration - 0.01));
+          s.start(0, trim);
+        } else if (offsetSec < 0) {
+          s.start(-offsetSec, 0);
+        } else {
+          s.start(0);
+        }
+      }
+      const rendered = await off.startRendering();
+      // Soft limiter to prevent clipping when mixing
+      for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+        const data = rendered.getChannelData(ch);
+        for (let i = 0; i < data.length; i++) {
+          if (data[i] > 0.98) data[i] = 0.98;
+          else if (data[i] < -0.98) data[i] = -0.98;
+        }
+      }
+      return rendered;
     }
 
     // 合唱多声部一次性解码缓存（避免批量导出时重复下载与解码）
     async function decodeChorusTracksOnce(tracks, onProgress) {
       const SR = 48000;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const tmpCtx = new AudioCtx({ sampleRate: SR });
+      let tmpCtx;
+      try { tmpCtx = new AudioCtx({ sampleRate: SR, latencyHint: 'playback' }); }
+      catch { tmpCtx = new AudioCtx({ sampleRate: SR }); }
       const map = new Map();
       try {
         for (let i = 0; i < tracks.length; i++) {
@@ -1481,24 +1743,26 @@
     }
 
     async function encodeAudioBufferToMp3(audioBuffer, abortSignal) {
-      const wavBlob = encodeStereoWav(audioBuffer);
-      try {
-        const res = await fetch('/api/admin/chorus/encode-mp3', {
-          method: 'POST',
-          headers: { 'Content-Type': 'audio/wav' },
-          body: wavBlob,
-          signal: abortSignal,
-        });
-        if (res.ok && /audio\/mpeg/i.test(res.headers.get('content-type') || '')) {
-          return await res.blob();
+      if (window.IS_TEACHER_MODE === true) {
+        const wavBlob = encodeStereoWav(audioBuffer);
+        try {
+          const res = await fetch('/api/admin/chorus/encode-mp3', {
+            method: 'POST',
+            headers: { 'Content-Type': 'audio/wav' },
+            body: wavBlob,
+            signal: abortSignal,
+          });
+          if (res.ok && /audio\/mpeg/i.test(res.headers.get('content-type') || '')) {
+            return await res.blob();
+          }
+          if (res.status === 403 && isMultiPartChorus()) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.error || '需要教师权限才能导出 MP3');
+          }
+        } catch (e) {
+          if (e && (e.name === 'AbortError' || e.message === 'CANCELLED')) throw new Error('CANCELLED');
+          if (e && /教师权限/.test(e.message || '')) throw e;
         }
-        if (res.status === 403) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.error || '需要教师权限才能导出 MP3');
-        }
-      } catch (e) {
-        if (e && (e.name === 'AbortError' || e.message === 'CANCELLED')) throw new Error('CANCELLED');
-        if (e && /教师权限/.test(e.message || '')) throw e;
       }
       if (exportCancelled) throw new Error('CANCELLED');
       return await encodeMp3WithLameJs(audioBuffer);
@@ -1833,7 +2097,9 @@
     async function encodeWithMediaRecorder(audioBuffer, renderer, onProgress) {
       const report = typeof onProgress === 'function' ? onProgress : setProgress;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const playCtx = new AudioCtx({ sampleRate: audioBuffer.sampleRate });
+      let playCtx;
+      try { playCtx = new AudioCtx({ sampleRate: audioBuffer.sampleRate, latencyHint: 'playback' }); }
+      catch { playCtx = new AudioCtx({ sampleRate: audioBuffer.sampleRate }); }
       const dest = playCtx.createMediaStreamDestination();
       const src = playCtx.createBufferSource();
       src.buffer = audioBuffer;
@@ -2076,6 +2342,142 @@
       }
     }
 
+    async function runSoloBatchExport(jobs, opts) {
+      const { cursorMode, includeBreath, includeNotes, useWatermark } = opts;
+      const needsVideo = jobs.some(j => j.format === 'mp4');
+
+      // Pick save target synchronously inside user gesture
+      let singleFileHandle = null;
+      let batchDirHandle = null;
+      if (jobs.length === 1) {
+        if (typeof window.showSaveFilePicker === 'function') {
+          const isMp3 = jobs[0].format === 'mp3';
+          try {
+            singleFileHandle = await window.showSaveFilePicker({
+              suggestedName: jobs[0].filename,
+              types: [
+                isMp3
+                  ? { description: 'MP3 音频', accept: { 'audio/mpeg': ['.mp3'] } }
+                  : { description: 'MP4 视频', accept: { 'video/mp4': ['.mp4'] } },
+              ],
+            });
+          } catch (err) {
+            if (err && err.name === 'AbortError') return;
+          }
+        }
+      } else if (typeof window.showDirectoryPicker === 'function') {
+        try {
+          batchDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+
+      exporting = true;
+      exportCancelled = false;
+      startBtn.disabled = true;
+      closeBtn.disabled = true;
+      cancelBtn.textContent = '取消导出';
+      evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"], .ev-ch-btn').forEach(i => { i.disabled = true; });
+      if (typeof pause === 'function') pause();
+
+      let completedCount = 0;
+      const exportedNames = [];
+      try {
+        const needAcc = jobs.some(j => j.trackMode === 'all' || j.trackMode === 'accompaniment');
+        const needVoc = !availTracks.singleTrack && jobs.some(j => j.trackMode === 'all' || j.trackMode === 'vocals');
+
+        setProgress(2, jobs.length > 1 ? `正在准备资源（共 ${jobs.length} 项）…` : (needsVideo ? '正在加载谱面与合成引擎…' : '正在准备音频资源…'));
+        const [decoded, imgs, muxerLib] = await Promise.all([
+          decodeSoloTracksOnce(needAcc, needVoc, (pct, txt) => setProgress(pct, txt)),
+          needsVideo ? collectScoreImages() : Promise.resolve(null),
+          needsVideo ? loadMp4Muxer() : Promise.resolve(null),
+        ]);
+        if (exportCancelled) throw new Error('CANCELLED');
+
+        const totalJobs = jobs.length;
+        for (let i = 0; i < totalJobs; i++) {
+          if (exportCancelled) throw new Error('CANCELLED');
+          const job = jobs[i];
+          const prefix = totalJobs > 1
+            ? `正在导出 (${i + 1}/${totalJobs})：${job.filename}`
+            : `正在导出：${job.filename}`;
+          const jobStartPct = 10 + (i / totalJobs) * 90;
+          const jobSpan = 90 / totalJobs;
+          const setJobProg = (subPct, stageText) => {
+            const overall = jobStartPct + (Math.max(0, Math.min(100, subPct)) / 100) * jobSpan;
+            setProgress(overall, stageText ? `${prefix}（${stageText}）` : prefix);
+          };
+
+          setJobProg(6, '离线混音中…');
+          const audioBuffer = await buildSoloAudioForMode(decoded, job.trackMode);
+          if (exportCancelled) throw new Error('CANCELLED');
+
+          let blob = null;
+          let outName = job.filename;
+          if (job.format === 'mp3') {
+            setJobProg(35, '编码 MP3 音频…');
+            activeAbortCtrl = new AbortController();
+            try {
+              blob = await encodeAudioBufferToMp3(audioBuffer, activeAbortCtrl.signal);
+            } finally {
+              activeAbortCtrl = null;
+            }
+          } else {
+            const renderer = createScoreRenderer(imgs, audioBuffer.duration, useWatermark, cursorMode, { includeBreath, includeNotes }, null);
+            const onVidProg = (pct, txt) => setJobProg(pct, txt.replace(/^正在/, ''));
+            if (typeof VideoEncoder === 'function' && typeof AudioEncoder === 'function' && muxerLib) {
+              try {
+                blob = await encodeWithWebCodecs(audioBuffer, renderer, muxerLib, onVidProg);
+              } catch (e) {
+                if (e && e.message === 'CANCELLED') throw e;
+                setJobProg(20, '切换兼容模式合成视频…');
+                blob = await encodeWithMediaRecorder(audioBuffer, renderer, onVidProg);
+              }
+            } else {
+              blob = await encodeWithMediaRecorder(audioBuffer, renderer, onVidProg);
+            }
+            if (!singleFileHandle && !batchDirHandle && blob && /webm/i.test(blob.type || '')) {
+              outName = `${job.baseName}.webm`;
+            }
+          }
+
+          if (exportCancelled) throw new Error('CANCELLED');
+          setJobProg(98, '正在写入文件…');
+          if (batchDirHandle) {
+            await saveBlobToDirectory(blob, batchDirHandle, outName);
+          } else {
+            await saveBlob(blob, singleFileHandle, outName);
+            if (totalJobs > 1 && i < totalJobs - 1) {
+              await new Promise(r => setTimeout(r, 350));
+            }
+          }
+          completedCount++;
+          exportedNames.push(outName);
+        }
+
+        const doneMsg = totalJobs === 1
+          ? `导出完成！文件：${exportedNames[0]}`
+          : `批量导出完成（共 ${completedCount} 个文件）：${exportedNames.slice(0, 3).join('、')}${exportedNames.length > 3 ? '…' : ''}`;
+        setProgress(100, doneMsg);
+        if (typeof status === 'function') status(doneMsg);
+      } catch (e) {
+        if (e && e.message === 'CANCELLED') {
+          const msg = completedCount > 0 ? `已取消导出（已完成 ${completedCount}/${jobs.length} 项）` : '已取消导出';
+          setProgress(0, msg);
+        } else {
+          setProgress(0, '导出失败：' + (e?.message || String(e)));
+        }
+      } finally {
+        activeAbortCtrl = null;
+        exporting = false;
+        closeBtn.disabled = false;
+        cancelBtn.textContent = '取消';
+        evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"], .ev-ch-btn').forEach(i => { i.disabled = false; });
+        detectTracks().catch(() => {});
+      }
+    }
+
     startBtn.onclick = async () => {
       if (exporting) return;
       const chorusMulti = isMultiPartChorus();
@@ -2094,78 +2496,9 @@
         return;
       }
 
-      // 单声部曲库 / 成品分离合唱：100% 保持原有单文件 MP4 导出逻辑
-      const trackMode = eq('input[name="evTrack"]:checked')?.value || 'original';
-      const trackLabel = { original: '原唱', accompaniment: '纯伴奏', vocals: '纯人声' }[trackMode] || '原唱';
-      const cursorLabel = cursorMode === 'highlight' ? '小节点亮' : '移动扫色';
-      const wmLabel = useWatermark ? '有水印' : '无水印';
-      const baseFilename = `${getSongTitleForFile()}-动态简谱-${trackLabel}-${cursorLabel}-${wmLabel}`;
-      const filename = `${baseFilename}.mp4`;
-
-      // Call native showSaveFilePicker synchronously inside user gesture
-      let fileHandle = null;
-      if (typeof window.showSaveFilePicker === 'function') {
-        try {
-          fileHandle = await window.showSaveFilePicker({
-            suggestedName: filename,
-            types: [{ description: 'MP4 视频', accept: { 'video/mp4': ['.mp4'] } }],
-          });
-        } catch (err) {
-          if (err && err.name === 'AbortError') return;
-        }
-      }
-
-      exporting = true;
-      exportCancelled = false;
-      startBtn.disabled = true;
-      closeBtn.disabled = true;
-      cancelBtn.textContent = '取消导出';
-      evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"], .ev-ch-btn').forEach(i => { i.disabled = true; });
-      if (typeof pause === 'function') pause();
-
-      try {
-        setProgress(2, '正在加载谱面与合成引擎…');
-        const [imgs, muxerLib] = await Promise.all([collectScoreImages(), loadMp4Muxer()]);
-        if (exportCancelled) throw new Error('CANCELLED');
-
-        const audioBuffer = await buildMixedAudio(trackMode);
-        if (exportCancelled) throw new Error('CANCELLED');
-
-        const renderer = createScoreRenderer(imgs, audioBuffer.duration, useWatermark, cursorMode, { includeBreath, includeNotes }, null);
-        let blob = null;
-        if (typeof VideoEncoder === 'function' && typeof AudioEncoder === 'function' && muxerLib) {
-          try {
-            blob = await encodeWithWebCodecs(audioBuffer, renderer, muxerLib);
-          } catch (e) {
-            if (e && e.message === 'CANCELLED') throw e;
-            setProgress(20, '当前设备不支持硬件 MP4 编码，切换兼容模式合成…');
-            blob = await encodeWithMediaRecorder(audioBuffer, renderer);
-          }
-        } else {
-          blob = await encodeWithMediaRecorder(audioBuffer, renderer);
-        }
-
-        if (exportCancelled) throw new Error('CANCELLED');
-        const outName = (!fileHandle && blob && /webm/i.test(blob.type || ''))
-          ? `${baseFilename}.webm`
-          : filename;
-        setProgress(99, '正在写入本地文件…');
-        await saveBlob(blob, fileHandle, outName);
-        setProgress(100, `导出完成！文件：${outName}`);
-        if (typeof status === 'function') status(`高清视频导出完成：${outName}`);
-      } catch (e) {
-        if (e && e.message === 'CANCELLED') {
-          setProgress(0, '已取消导出');
-        } else {
-          setProgress(0, '导出失败：' + (e?.message || String(e)));
-        }
-      } finally {
-        exporting = false;
-        closeBtn.disabled = false;
-        cancelBtn.textContent = '取消';
-        evDialog.querySelectorAll('input[type="radio"], input[type="checkbox"], .ev-ch-btn').forEach(i => { i.disabled = false; });
-        detectTracks().catch(() => {});
-      }
+      const jobs = buildSoloExportJobs();
+      if (!jobs.length) return;
+      await runSoloBatchExport(jobs, { cursorMode, includeBreath, includeNotes, useWatermark });
     };
 
     cancelBtn.onclick = () => {
@@ -2212,13 +2545,18 @@
       if (nCb) nCb.checked = noteCount > 0;
 
       const chorusMulti = isMultiPartChorus();
-      if (titleEl) titleEl.textContent = chorusMulti ? '导出合唱音视频 (MP4 / MP3)' : '导出高清动态简谱视频 (MP4)';
+      if (titleEl) titleEl.textContent = chorusMulti ? '导出合唱音视频 (MP4 / MP3)' : '导出音视频 (MP4 / MP3)';
       if (formatGroup) formatGroup.hidden = !chorusMulti;
+      if (soloFormatGroup) soloFormatGroup.hidden = chorusMulti;
       if (soloGroup) soloGroup.hidden = chorusMulti;
       if (chorusGroup) chorusGroup.hidden = !chorusMulti;
       if (!chorusMulti) {
+        const mp4Radio = eq('input[name="evSoloFormat"][value="mp4"]');
+        if (mp4Radio) mp4Radio.checked = true;
+        soloTrackCbs.forEach(cb => { cb.checked = cb.value === 'all'; });
         videoOnlyGroups.forEach(g => { g.hidden = false; });
-        startBtn.textContent = '选择保存位置并开始生成';
+        if (soloFormatNoteEl) soloFormatNoteEl.hidden = true;
+        startBtn.textContent = '选择保存位置并开始导出';
       } else {
         if (fmtMp4Cb) fmtMp4Cb.checked = true;
         if (fmtMp3Cb) fmtMp3Cb.checked = false;

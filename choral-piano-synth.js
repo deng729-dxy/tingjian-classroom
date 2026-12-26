@@ -685,7 +685,10 @@
   function playPreviewBuffer(buffer, onEnded) {
     stopPreview();
     const AC = global.AudioContext || global.webkitAudioContext;
-    if (!previewCtx) previewCtx = new AC();
+    if (!previewCtx) {
+      try { previewCtx = new AC({ latencyHint: 'playback' }); }
+      catch { previewCtx = new AC(); }
+    }
     if (previewCtx.state === 'suspended') previewCtx.resume().catch(() => {});
 
     const src = previewCtx.createBufferSource();
